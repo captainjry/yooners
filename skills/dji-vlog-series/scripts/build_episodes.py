@@ -26,7 +26,8 @@ that is a list plays several tracks under that one envelope, each with its own f
 Film style (all optional, see filmstyle.py): a colour grade, burned-in captions, freeze frames, day
 cards, and a title over a later shot than the first.
 """
-import argparse, ctypes, json, os, re, subprocess, sys, time
+import argparse, ctypes, hashlib, json, os, re, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,11 +43,13 @@ AP.add_argument("--draft", action="store_true", help="half-size, fast preset, in
 AP.add_argument("--beats", default="", help="inclusive beat range, e.g. 2-4")
 AP.add_argument("--layers-only", action="store_true", help="write the text PNGs and stop")
 AP.add_argument("--dry-run", action="store_true", help="write the command + filter script only")
-AP.add_argument("--force", action="store_true", help="re-render even if the output exists")
+AP.add_argument("--force", action="store_true", help="rebuild an existing output; unchanged parts of a split render are reused")
 AP.add_argument("--cpu", action="store_true", help="libx264 instead of NVENC")
 AP.add_argument("--split", type=int, default=10, metavar="SHOTS",
                 help="max shots in one ffmpeg run; longer episodes render in beat-range parts "
                      "and are joined (0 = always one pass)")
+AP.add_argument("--jobs", type=int, default=0, metavar="N",
+                help="parts rendered at once (default 3 for a draft, 2 for a final); 1 if memory is short")
 A = AP.parse_args()
 
 CFG = json.load(open(A.config, encoding="utf-8"))
@@ -385,10 +388,10 @@ def layers(P):
 # --- ffmpeg graph -------------------------------------------------------------------------
 
 def graded(grade):
-    """The grade runs in 10-bit RGB; the matrix is named both ways, or ffmpeg assumes bt601 and shifts hues."""
+    """The grade runs in 10-bit RGB (8-bit in a draft, a third faster); the matrix is named both ways, or ffmpeg assumes bt601 and shifts hues."""
     if not grade:
         return ""
-    return (f"scale=in_color_matrix=bt709,format=gbrp10le,{grade},"
+    return (f"scale=in_color_matrix=bt709,format={'gbrp' if A.draft else 'gbrp10le'},{grade},"
             f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,")
 
 
@@ -459,6 +462,18 @@ def mixdown(P, labels):
     return f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:normalize=0[aout]"
 
 
+# NVDEC decodes to the same pixels as the CPU. A draft is also halved on the GPU, whose scaler differs
+# slightly from swscale; a final never scales there.
+DECODE = [] if A.cpu else ["-threads", "1", "-hwaccel", "cuda"] + (["-hwaccel_output_format", "cuda"] if A.draft else [])
+
+
+def gpu_scale(width, height):
+    if A.cpu or not A.draft:
+        return ""
+    return (f"scale_cuda={width}:{height}:force_original_aspect_ratio=decrease:format=yuv420p,"
+            f"hwdownload,format=yuv420p,")
+
+
 def graph(P, ldir, ow, oh, mode="both", ass_file=None):
     """Build (input args, picture graph, sound graph, [vlabel, alabel]) for one render.
 
@@ -485,13 +500,14 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
         # branches ffmpeg decodes a shot's video as soon as amix asks for its audio, and 55
         # buffered 4K shots is tens of GB. No -t on a shot input either - an input that ends
         # because of -t ends the whole output, so the concat plays its first segment and stops.
-        # The proxies are cut to the shots they serve, so reading each one to EOF is cheap.
-        spec = ["-ss", f6(s["ss"]), "-i", s["src"]]
+        # run_short() hands ffmpeg copies that really end just after the cut.
         if mode != "audio":
-            ins += spec
-            fl.append(f"[{n}:v]setpts=PTS-STARTPTS,fps={FPS},{geo},format=yuv420p,"
+            ins += DECODE + ["-ss", f6(s["ss"]), "-i", s["src"]]
+            # The select sits before the scaling and the grade, so frames past the cut cost nothing there.
+            fl.append(f"[{n}:v]setpts=PTS-STARTPTS,fps={FPS},select='lt(n\\,{s['nf']})',"
+                      f"{gpu_scale(ow, oh)}{geo},format=yuv420p,"
                       f"{blurred(s['source'], i, ow, oh)}{graded(s['grade'])}"
-                      f"select='lt(n\\,{s['nf']})',setpts=PTS-STARTPTS{frozen(s)}[v{i}];")
+                      f"setpts=PTS-STARTPTS{frozen(s)}[v{i}];")
             n += 1
         if mode == "video":
             continue
@@ -647,6 +663,61 @@ def run(cmd, log, expect_frames):
     return time.time() - t0, peak
 
 
+def seconds_read(P, mode):
+    """Seconds each proxy input is needed for, in the order graph() opens them."""
+    needed = []
+    for shot in P["shots"]:
+        if mode != "audio":
+            needed.append(shot["nf"] / FPS)
+        if mode != "video":
+            needed += [sound["seconds"] for sound in shot["sounds"]]
+    return needed
+
+
+def run_short(cmd, log, P, mode="both"):
+    """run(), reading copies of the proxies that end just after each cut.
+
+    A proxy spans every use of its clip and ffmpeg reads each input to its end, so a clip used in
+    several scenes was decoded in full for each one. Only the tail is dropped, by stream copy: the
+    start and its timestamps stay, so the output is the same to the bit.
+    """
+    needed = seconds_read(P, mode)
+    streams = ["-map", "0:a:0"] if mode == "audio" else ["-map", "0:v:0", "-map", "0:a:0?"]
+    with tempfile.TemporaryDirectory(prefix="cut-", dir=Path(log).parent) as folder:
+        short = list(cmd)
+        starts = [at for at, word in enumerate(cmd) if word == "-ss" and cmd[at + 2] == "-i"][:len(needed)]
+        copies = []
+        for number, (at, seconds) in enumerate(zip(starts, needed)):
+            copy = str(Path(folder) / f"{number}.mp4")
+            copies.append(["ffmpeg", "-v", "error", "-y", "-nostdin", "-t", f6(float(cmd[at + 1]) + seconds + 0.5),
+                           "-i", cmd[at + 3]] + streams + ["-c", "copy", copy])
+            short[at + 3] = copy
+        with ThreadPoolExecutor(4) as pool:
+            for copied in pool.map(lambda c: subprocess.run(c, capture_output=True, text=True), copies):
+                if copied.returncode:
+                    sys.exit(f"could not copy a proxy: {copied.stderr.strip()[-300:]}")
+        return run(short, log, P["total_frames"])
+
+
+def fingerprint(cmd):
+    """Changes whenever the command, its scripts, its captions or any file it reads changes."""
+    digest = hashlib.sha256("\n".join(cmd).encode())
+    for at, word in enumerate(cmd):
+        if word == "-filter_complex_script":
+            script = Path(cmd[at + 1])
+            digest.update(script.read_bytes())
+            ass = Path(str(script).replace(".filter.txt", ".ass"))
+            if ass.exists():
+                digest.update(ass.read_bytes())
+        elif word == "-i":
+            source = Path(cmd[at + 1])
+            if source.suffix == ".png":
+                digest.update(source.read_bytes())
+            else:
+                digest.update(f"{source.stat().st_size} {source.stat().st_mtime_ns}".encode())
+    return digest.hexdigest()
+
+
 def probe(f):
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
                           "-show_entries", "stream=nb_read_packets:format=duration",
@@ -683,30 +754,41 @@ def split_render(P, ep, ldir, outfile, stem):
     pdir = outfile.parent / "parts"; pdir.mkdir(exist_ok=True)
     ranges = parts_of(P, ep, P["lo"], P["hi"], A.split)
     print(f"  split into {len(ranges)} parts: " + ", ".join(f"{a}-{b}" for a, b in ranges))
-    secs = peak = 0.0
-    files, frames = [], 0
+    peak = 0.0
+    files, frames, jobs = [], 0, []
     for a, b in ranges:
         Q = plan(ep, a, b)
         f = pdir / f"{stem.name}-p{a}-{b}.mp4"
         cmd = command(Q, ldir, f, Path(f"{f}.filter.txt"), "video")
         write_cmd(cmd, f)
-        if not A.dry_run and (A.force or not f.exists()):
-            t, pk = run(cmd, Path(f"{f}.log"), Q["total_frames"])
-            if t is None:
-                sys.exit(1)
-            secs += t; peak = max(peak, pk)
+        jobs.append((f, cmd, Q, "video"))
         files.append(f); frames += Q["total_frames"]
     au = pdir / f"{stem.name}-audio.m4a"
     cmd = command(P, ldir, au, Path(f"{au}.filter.txt"), "audio")
     write_cmd(cmd, au)
+    jobs.append((au, cmd, P, "audio"))
     if A.dry_run:
         print(f"  dry run: {pdir}/*.cmd.txt")
         return None, 0.0
-    if A.force or not au.exists():
-        t, pk = run(cmd, Path(f"{au}.log"), P["total_frames"])
-        if t is None:
-            sys.exit(1)
-        secs += t; peak = max(peak, pk)
+
+    def render(job):
+        file, cmd, Q, mode = job
+        key, made_from = Path(f"{file}.key"), fingerprint(cmd)
+        if file.exists() and key.exists() and key.read_text() == made_from:
+            print(f"    {file.name}: unchanged, reused", flush=True)
+            return 0.0, 0.0
+        key.unlink(missing_ok=True)
+        took, rss = run_short(cmd, Path(f"{file}.log"), Q, mode)
+        if took is not None:
+            key.write_text(made_from)
+        return took, rss
+
+    t0 = time.time()
+    with ThreadPoolExecutor(A.jobs or (3 if A.draft else 2)) as pool:
+        results = list(pool.map(render, reversed(jobs)))        # the sound is one long job: start it first
+    if any(took is None for took, _ in results):
+        sys.exit(1)
+    secs, peak = time.time() - t0, max(rss for _, rss in results)
     lst = pdir / f"{stem.name}-parts.txt"
     lst.write_text("".join(f"file '{f.as_posix()}'\n" for f in files), encoding="utf-8")
     join = ["ffmpeg", "-hide_banner", "-y", "-nostdin", "-f", "concat", "-safe", "0", "-i", str(lst),
@@ -754,7 +836,7 @@ def episode(ep):
         if secs is None:
             return
     else:
-        secs, peak = run(cmd, Path(str(stem) + ".log"), P["total_frames"])
+        secs, peak = run_short(cmd, Path(str(stem) + ".log"), P)
     if secs is None:
         sys.exit(1)
     frames, dur = probe(outfile)

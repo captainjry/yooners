@@ -12,8 +12,12 @@ Every path comes from `series.json`; the only arguments are the episode number a
 
 - **`--draft`** halves the canvas and drops to a fast preset, into `draft_output`. Use it for the
   lock gate (step 8) and for any graph change you want to see before paying for a final.
-- **`--force`** re-renders over an existing output. Without it an episode whose final exists is
-  skipped, so a relaunch resumes a series where it stopped.
+- **`--force`** rebuilds an existing output. Without it an episode whose final exists is
+  skipped, so a relaunch resumes a series where it stopped. A split render reuses every part whose
+  graph, captions and sources are unchanged, so after a small edit only the touched parts render. To
+  render everything again, delete `<out>/parts/`.
+- **`--jobs N`** sets how many parts render at once: 3 for a draft and 2 for a final by default.
+  Use 1 when graphics or main memory is short.
 - **`--cpu`** swaps NVENC for `libx264` on a machine with no usable GPU. Final NVENC is
   `-preset p6 -tune hq -cq 19`.
 - **`--beats 2-3`** renders one beat range to its own file, for looking at a fix without the
@@ -28,11 +32,16 @@ into `<out>/parts/`, and the sound is mixed in one pass over the whole episode; 
 `ffmpeg -f concat -c copy` with the audio muxed in. Automatic, frame-exact, and the bed has no
 seam because it was never cut. No user action, no separate join command.
 
+Before each part, the proxies are stream-copied up to just past each cut (`cut-*` folders, removed
+afterwards). ffmpeg reads every input to its end, so a clip used in five scenes used to be decoded
+five times in full. Never replace this with `-t` on the input: that ends the whole output early.
+
 The split exists because ffmpeg reads ahead on every open input — about 0.5 GB per 4K shot — so a
 single graph over a long episode grows past what the machine has.
 
-Measured on a synthetic 4K fixture, RTX 3060: final 4K ≈ 1.9× realtime (≈2.7 min for a 5-minute
-episode), peak RSS ≈ 6 GB at the default split; 1080p draft ≈ 4× realtime.
+Measured on real footage with a grade and captions, RTX 3060 and i5-13500: final 4K ≈ 1.1× realtime
+(a 70 s range, two parts at once, about 5.5 GB of memory). NVDEC decodes and NVENC encodes; the grade
+runs on the CPU and is what limits a 4K final.
 
 ## Reading the run
 
