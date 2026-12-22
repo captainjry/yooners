@@ -36,6 +36,9 @@ move with a trim; `scripts/check_cut_list.py` reports one the trim has cut away.
 - **`title`**: the title card plays over this shot instead of the first; the shots before it are the
   opening preview, and stamps start after the title's beat. One shot at most.
 - **`day_card`**: a full-screen card before the beat's first shot, `day_card_hold` seconds (1.6).
+- **`gain`**: this shot's own sound level, in place of its `shot_volume` (1.0 = as recorded, 2.0 = +6 dB).
+  Clips are recorded at very different levels: measure the draft shot by shot with `ebur128`, then
+  even them out, keeping each true peak under about -3 dBFS.
 - **`grade`**: replaces the film grade for this shot; `{film}` inserts it, `""` turns it off.
 
 `beat_seconds` and `episode_seconds` stay sums of the shots; freezes and day cards add to them.

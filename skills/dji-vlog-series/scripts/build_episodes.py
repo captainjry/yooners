@@ -271,7 +271,7 @@ def plan(ep, lo=None, hi=None):
                 bw = bool(s.get("freeze", {}).get("bw"))
                 shots.append({
                     "src": str(PROXIES / f"{stem}.mp4"), "ss": ss, "dur": dur, "nf": nf, "start": start,
-                    "gain": VOL.get(mode, 1.0), "fade": min(FADE, dur / 3), "mode": mode,
+                    "gain": s.get("gain", VOL.get(mode, 1.0)), "fade": min(FADE, dur / 3), "mode": mode,
                     "grade": s.get("grade", GRADE).replace("{film}", GRADE),
                     "source": s,
                     "freeze": freeze_frames(s, FPS), "bw": bw, "sounds": shot_sounds(s, ss, FPS),
