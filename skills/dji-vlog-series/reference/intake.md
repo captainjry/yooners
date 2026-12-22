@@ -25,7 +25,7 @@ Each row is a decision, what it needs first, and where the answer lives.
 | Decision | Recommend from | Lands in |
 |---|---|---|
 | Which date prefixes on the card are this trip | contiguous dates; file count per prefix | `BRIEF.md` |
-| **Format**: a series of episodes, or one film | total raw runtime and number of shooting days: a short trip or thin days make one film; several full days make a series | `series.json` `format` |
+| **Format**: a series of episodes, or one film | one film per trip, whatever its length; episodes only when the user asks for them | `series.json` `format` |
 | Name, slug, and the calendar day each prefix maps to | the camera clock, stated as a guess | `series.json` `slug`, `text` |
 | Who watches it, and where it is published | — | `BRIEF.md` Intent |
 | Delivery geometry and frame rate | the majority of the source files | `series.json` `canvas`, `fps` |
@@ -37,8 +37,9 @@ Each row is a decision, what it needs first, and where the answer lives.
 |---|---|---|
 | Series: the episode split and a runtime per episode | one episode per meaningful day, travel folded into the first and last; runtime from that day's raw seconds | `series.json` `episodes` |
 | Film: the target runtime and what a chapter is (a day, or a place) | raw seconds overall; days when the trip moves daily, places when it stays put | `BRIEF.md`, storyboard plan |
-| The look: keep the default design, or a palette and typefaces of their own | default | `series.json` `design` |
-| Music: the mood, and whether they pick per episode or once | per episode for a series, one bed for a film | `BRIEF.md` Customizations |
+| Film: burned-in captions, and in which language | yes, in the language they speak; they check the wording | `BRIEF.md` Customizations |
+| The look: keep the default design and the softer film grade, or their own | default | `series.json` `design`, `grade` |
+| Music: the mood, and whether they pick per episode or once | per episode for a series; two or more tracks for a film, changing with the mood | `BRIEF.md` Customizations |
 | A teaser reel at the end, or none | yes | `BRIEF.md` |
 | Anyone or anything that must stay off screen | — | `BRIEF.md` Notes |
 

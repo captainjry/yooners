@@ -1,22 +1,24 @@
 ---
 name: dji-vlog-series
 description: >
-  Turn a folder of raw camera clips (DJI, phone, action cam) into a multi-episode travel-vlog
-  series or one long film, plus its vertical teaser. Use to plan, cut, render, QC, or re-render one:
-  footage indexing, per-episode cut lists, proxies, ffmpeg episode renders with Pillow text
-  layers, contact-sheet and loudness QC, and the YouTube upload sheet.
+  Turn a folder of raw camera clips (DJI, phone, action cam) into one travel film per trip, or a
+  multi-episode vlog series on request, plus its vertical teaser. Use to plan, cut, render, QC, or
+  re-render one: footage indexing, cut lists, proxies, ffmpeg renders with a colour grade, burned-in
+  captions (Thai included) and several music tracks, contact-sheet and loudness QC, and the YouTube upload sheet.
 ---
 
 # DJI vlog series
 
-Take a card of raw clips to N finished episodes, or one **film**, and one teaser. A film is a
-series of one: episode `01` holds every beat, and `"format": "film"` in `series.json` takes the
-episode number off the title card, the thumbnail and the file name. Proven on 168 clips (3.1 h) →
+Take a card of raw clips to one **film** per trip and one teaser. Split a trip into N episodes only
+when the user asks for episodes. A film is a series of one: episode `01` holds every beat, and
+`"format": "film"` in `series.json` takes the episode number off the title card, the thumbnail and
+the file name. Proven on 168 clips (3.1 h) →
 ten 4K episodes + a 39 s short, and on 89 clips (29 min) → two 4K episodes + a 20 s reel.
 
-The toolchain is ffmpeg, ffprobe, Python (Pillow, faster-whisper) and a POSIX shell. A diary
-series is straight cuts, a title card, place stamps, an end card and a music bed; every one of
-those is an ffmpeg filter or a PNG drawn by `scripts/textlayers.py`. No browser, no compositor.
+The toolchain is ffmpeg, ffprobe, Python (Pillow, faster-whisper) and a POSIX shell. The picture is
+straight cuts, a title card, place stamps, an end card and music; a film can add a grade, burned-in
+captions, day cards and freeze frames (`reference/film-style.md`). Every one of those is an ffmpeg
+filter, a PNG drawn by `scripts/textlayers.py`, or an ASS caption. No browser, no compositor.
 
 `scripts/` holds the tools; every path is an argument or lives in `series.json`. Copy
 `templates/series.json` into the project root and fill it before step 6.
@@ -70,13 +72,15 @@ Work top to bottom. Two human gates (steps 4 and 8) stop the run until the user 
    lists every clip the cut lists use.
    → `reference/build.md`, `scripts/make_proxies.py`
 
-7. **Music, stamps, captions, thumbnails.** Fetch the fonts once; source cleared bed candidates
-   per episode and let the user pick; write evidence-backed place **stamps**; build subtitle
+7. **Music, grade, stamps, captions, thumbnails.** Fetch the fonts once; source cleared bed candidates
+   per episode, or per mood of a film, and let the user pick; set a film's grade and burned-in
+   captions; write evidence-backed place **stamps**; build subtitle
    sidecars; draw thumbnails with the same text renderer as the video.
    *Done when* each episode has a user-chosen bed, every beat has a stamp or a deliberate `null`,
    the `subtitles` block of `series.json` is filled for this series, each episode has an SRT
    and a thumbnail, and the music credit sits on the end card.
-   → `reference/build.md`, `scripts/build_subtitles.py`, `scripts/build_thumbnails.py`
+   → `reference/build.md`, `reference/film-style.md`, `scripts/build_subtitles.py`,
+   `scripts/build_thumbnails.py`
 
 8. **Draft and lock — gate.** Render every episode as a half-canvas draft (1080p from a 4K
    series, minutes each) and present
@@ -137,6 +141,8 @@ Every other run takes cut changes as timecodes in chat.
 - Contact-sheet tiles carry no labels: rows map to clips through `sheet-manifest.json`, in order.
 - Subtitle cues split on word timestamps can cut a word in two in scripts without spaces; a
   native speaker checks the SRT at the lock.
+- The title card, stamps, end card and thumbnail are drawn by Pillow and take Latin text; Thai goes
+  in captions and day cards, which libass shapes.
 - Text layers are drawn with FreeType, so a series first designed in CSS keeps its design but not
   a bit-identical raster. Sizes in `series.json` are canvas pixels tuned at 4K; a 1080p series
   sets `text_scale` 0.5.

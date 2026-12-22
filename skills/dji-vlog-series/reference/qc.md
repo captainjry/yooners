@@ -14,7 +14,7 @@ render.
 |---|---|---|
 | geometry / duration | `ffprobe -show_entries format=duration:stream=codec_name,width,height` | h264, target size, aac, duration matching the cut list |
 | black frames | `blackdetect=d=0.4:pic_th=0.98` | 0 |
-| frozen picture | `freezedetect=n=0.001:d=2` | one hit only, at the end card |
+| frozen picture | `freezedetect=n=0.001:d=2` | one hit only, at the end card (plus any `freeze` or day card held 2 s or longer) |
 | silence | `silencedetect=n=-50dB:d=3` | none, or the end card only |
 | loudness | `ebur128=peak=true` | I ≈ −20 LUFS, true peak < −1 dBFS |
 | text luminance | `python <social-reel>/scripts/text_luminance.py --video <final> --at <t> --band x0,y0,x1,y1` on one stamped frame | brightest pixel 255 for white type |

@@ -19,10 +19,10 @@ Shape the strip:
   the target, propose the honest shorter number and say why. Padding, looping and slow motion to
   hit a minimum all read as filler in a diary series.
 
-The episode split was settled at intake (`reference/intake.md`, round 2): one episode per
-meaningful day, outbound travel folded into episode 1 and the return into the last.
+The format was settled at intake: one film unless the user asked for episodes. A series takes one
+episode per meaningful day, outbound travel folded into episode 1 and the return into the last.
 
-**A film** is one `proposed_episodes` entry, `"01"`, whose beats run the whole trip. Group them
+**A film**, the default, is one `proposed_episodes` entry, `"01"`, whose beats run the whole trip. Group them
 into **chapters** (a day, or a place, as intake settled): each chapter keeps the 3–6 beat shape,
 the film opens on people in its first chapter and closes in its last. Name each card
 `e01-<n>-<chapter>-<moment>` so the chapter reads off the card; the beats become the YouTube
@@ -80,13 +80,16 @@ in one place.
 (`keep 1.0 / duck 0.6 / music-only 0.3`) and the music bed underneath it
 (`keep 0.10 / duck 0.20 / music-only 0.45`).
 
+A film's shots can also carry `captions`, `freeze`, `grade` and `title`, and a beat a `day_card`:
+`reference/film-style.md`.
+
 `human_audio_moments[].strength` is the field that pays off twice: it ranks the real reactions
 for the episode cut, and at step 12 the `strong` entries are the teaser's shot list.
 
 Check each returned JSON before accepting it with
 `python scripts/check_cut_list.py NN --review <review> --plan <review>/storyboard/storyboard-plan.json --target <s>`:
 beat order against the approved strip, every `file` in `frame-index.json`, every `out` inside its
-clip, beat and episode sums, runtime within 10 % of target. Then **frame-verify** the anchor
+clip, beat and episode sums, the film-style keys, runtime within 10 % of target. Then **frame-verify** the anchor
 shots: extract the frame at each `in` and confirm the moment the `why` describes is on screen.
 Text-only picks put the wrong thing in frame in a quarter of cases; move the in-point inside the
 clip first, swap the clip second. A worker's flag that contradicts a premise you gave it deserves

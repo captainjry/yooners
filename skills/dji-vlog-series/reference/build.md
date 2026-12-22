@@ -27,7 +27,7 @@ every clip the cut lists use.
 ## 7. Fonts, layers, music, stamps, captions, thumbnails
 
 **Fonts.** `python scripts/fetch_fonts.py --out <project>/assets/fonts` once per project: the
-Montserrat variable face and IBM Plex Mono with their OFL licences. `design.fonts.sans` / `.mono`
+Montserrat variable face, IBM Plex Mono and three Thai caption faces, with their OFL licences. `design.fonts.sans` / `.mono`
 in `series.json` point at the two files; `sans_weight` picks the variable instance.
 
 **Text layers.** `scripts/textlayers.py` draws four kinds with Pillow:
@@ -58,8 +58,7 @@ licence, exact credit line, duration, why it fits). Give the user the folder pat
 wait for one name per slot. Then `loudnorm I=-20 LUFS` the pick, encode AAC into `assets/bgm/`,
 write `CREDITS.txt` naming every track, and set `bed` and `text.credit` in `series.json`. The
 renderer loops the bed (`-stream_loop -1`), so a track shorter than the episode is fine. A film
-runs long enough for a loop to be heard: join the user's picks, in chapter order, into one bed
-file at least as long as the film.
+runs long enough for a loop to be heard: give it several tracks (`reference/film-style.md`).
 
 Bed level is one piecewise-linear `volume` envelope the renderer draws over the whole episode:
 `bed_title_level` across the opening, then each shot's level by its cut-list `audio` mode
@@ -75,8 +74,8 @@ viewers who were there will catch.
 
 **Captions.** `python scripts/build_subtitles.py --config <project>/series.json --transcripts
 <review>/transcripts --out <project>/renders/subtitles --lang th` remaps source transcripts through
-the cut into SRT sidecars — not burned in, so YouTube can translate them and the picture stays
-clean. Fill the `subtitles` block of `series.json` first: the script the speech is written in,
+the cut into SRT sidecars, which YouTube can translate. For a film with burned-in speech captions
+the SRT is those captions, and the transcripts are not read. Fill the `subtitles` block of `series.json` first: the script the speech is written in,
 the scripts that never occur in this footage, the Latin words that are real, and the series'
 known ASR errors under `fixes`. A bad cue in the SRT is cured there and the SRT regenerated.
 

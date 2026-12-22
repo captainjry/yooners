@@ -65,4 +65,6 @@ Write `clip-review/eNN.json` with this shape:
 - Mark each shot `"verified": true` when you looked at a thumbnail or still at that in-point, and
   `false` when the pick rests on index text alone; the editor frame-checks the `false` ones.
 - `"subtitles"` (optional, default `true`): set `false` to suppress subtitle cues for a shot whose transcript is unreliable.
+- For a film with burned-in captions, also give shots `"captions"` as `reference/film-style.md`
+  describes: speech verbatim from the transcript, comments only about something visible or audible.
 - Keep notes short: the JSON plus a five-line summary printed at the end.

@@ -1,14 +1,14 @@
 # dji-vlog-series
 
-An agent skill that turns a folder of raw camera clips (DJI, phone, action cam) into a
-multi-episode travel-vlog series plus a vertical teaser: footage indexing, storyboard, per-episode
-cut lists, 4K proxies, rendering, QC, loudness normalization and a YouTube upload sheet.
+An agent skill that turns a folder of raw camera clips (DJI, phone, action cam) into one travel film
+per trip, or an episode series when you ask for one, plus a vertical teaser: footage indexing,
+storyboard, cut lists, 4K proxies, rendering with grade, captions and music, QC, loudness normalization and a YouTube upload sheet.
 
 Proven on 168 clips (3.1 h) → ten 4K episodes + a 39 s short, and on 89 clips (29 min) → two 4K
 episodes + a 20 s reel.
 
 Everything renders with ffmpeg; the title card, place stamps, end card and thumbnails are PNGs
-drawn with Pillow. No browser, no compositor, no Node.
+drawn with Pillow, and captions are drawn by ffmpeg's libass. No browser, no compositor, no Node.
 
 The agent follows `SKILL.md` step by step. You stay in charge of two gates: approving the
 storyboard, and locking the cut before the final renders. Uploading stays with you.
@@ -17,7 +17,7 @@ storyboard, and locking the cut before the final renders. Uploading stays with y
 
 ```
 SKILL.md       the workflow: 12 steps, each with a completion criterion
-reference/     detail for each stage (intake interview, footage index, storyboard & cuts, build, render, QC, publish)
+reference/     detail for each stage (intake interview, footage index, storyboard & cuts, build, film style, render, QC, publish)
 scripts/       the tools (Python and POSIX sh); run any with --help or read its header
 templates/     BRIEF.md, HANDOFF.md, cut-list worker brief, series.json config
 ```

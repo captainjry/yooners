@@ -65,7 +65,9 @@ python scripts/make_fixture.py --out <dir> --fonts <project>/assets/fonts
 python scripts/build_episodes.py --config <dir>/series.json --draft
 ```
 
-It must print PASS. Run it after changing the graph, or on a new machine before trusting a first
+It must print PASS. Add `--film` to the first command for a fixture that uses every film-style
+feature; `python scripts/filmstyle.py --selftest` checks caption, freeze and music timing without
+rendering. Run them after changing the graph, or on a new machine before trusting a first
 real render.
 
 ## Process hygiene
@@ -83,3 +85,6 @@ real render.
 
 In split mode a stamp on a beat shorter than `stamp_hold` is clipped at the part boundary. Either
 give the beat more shots or accept the shorter stamp.
+
+Parts split on beats only: a beat of many quick shots renders in one graph however many it holds.
+Break a 4K beat of more than about 15 shots into two beats.
