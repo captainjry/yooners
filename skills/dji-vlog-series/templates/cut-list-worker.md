@@ -67,4 +67,6 @@ Write `clip-review/eNN.json` with this shape:
 - `"subtitles"` (optional, default `true`): set `false` to suppress subtitle cues for a shot whose transcript is unreliable.
 - For a film with burned-in captions, also give shots `"captions"` as `reference/film-style.md`
   describes: speech verbatim from the transcript, comments only about something visible or audible.
+- A private detail the shot cannot avoid (a phone screen, a number plate) gets a `"blur"`, described
+  in the same file. Look at every frame it covers.
 - Keep notes short: the JSON plus a five-line summary printed at the end.

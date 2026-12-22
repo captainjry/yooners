@@ -1,7 +1,8 @@
 """Download the OFL fonts the design uses, plus their OFL.txt licences.
 
-Montserrat and IBM Plex Mono are for the cards and stamps; the other three hold Thai and Latin and
-are for burned-in captions: IBM Plex Sans Thai (speech), Mali (comment), Prompt (place, day card).
+Montserrat and IBM Plex Mono are for the cards and stamps; the others hold Thai and Latin and
+are drawn by libass: IBM Plex Sans Thai (speech), Mali (comment), Prompt (place, day card),
+Pattaya (the lettered film title).
 
   python fetch_fonts.py [--out <project>/assets/fonts]
 
@@ -16,11 +17,13 @@ FILES = {
     "IBMPlexSansThai-SemiBold.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansthai/IBMPlexSansThai-SemiBold.ttf",
     "Mali-Bold.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/mali/Mali-Bold.ttf",
     "Prompt-SemiBold.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/prompt/Prompt-SemiBold.ttf",
+    "Pattaya-Regular.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/pattaya/Pattaya-Regular.ttf",
     "OFL-Montserrat.txt": "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/OFL.txt",
     "OFL-IBMPlexMono.txt": "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexmono/OFL.txt",
     "OFL-IBMPlexSansThai.txt": "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansthai/OFL.txt",
     "OFL-Mali.txt": "https://raw.githubusercontent.com/google/fonts/main/ofl/mali/OFL.txt",
     "OFL-Prompt.txt": "https://raw.githubusercontent.com/google/fonts/main/ofl/prompt/OFL.txt",
+    "OFL-Pattaya.txt": "https://raw.githubusercontent.com/google/fonts/main/ofl/pattaya/OFL.txt",
 }
 
 AP = argparse.ArgumentParser()

@@ -31,8 +31,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from textlayers import Design, render_title, render_stamp, render_end, render_day_card
-from filmstyle import (build_ass, caption_events, caption_fonts, day_card_frames, filter_path,
-                       freeze_frames, shot_cut_frames, shot_screen_frames, style_errors, track_windows)
+from filmstyle import (BLUR_CELLS, THAI, blur_box, build_ass, caption_events, caption_fonts,
+                       day_card_frames, filter_path, freeze_frames, shot_cut_frames, shot_screen_frames,
+                       style_errors, track_windows)
 
 AP = argparse.ArgumentParser()
 AP.add_argument("--config", required=True, help="series.json (see templates/series.json)")
@@ -272,6 +273,7 @@ def plan(ep, lo=None, hi=None):
                     "src": str(PROXIES / f"{stem}.mp4"), "ss": ss, "dur": dur, "nf": nf, "start": start,
                     "gain": VOL.get(mode, 1.0), "fade": min(FADE, dur / 3), "mode": mode,
                     "grade": s.get("grade", GRADE).replace("{film}", GRADE),
+                    "source": s,
                     "freeze": freeze_frames(s, FPS), "bw": bw, "sounds": shot_sounds(s, ss, FPS),
                 })
                 segments.append({"shot": len(shots) - 1})
@@ -280,7 +282,7 @@ def plan(ep, lo=None, hi=None):
         beat_spans.append((beat["card"], beat_frames / FPS, frames / FPS))
         if inrange:
             sel_end = frames
-        place = STAMPS.get(beat["card"])
+        place, place_sub = stamp_label(STAMPS.get(beat["card"]))
         tod = time_of_day(beat["shots"][0]["file"])
         text = f"{place} · {tod}" if place else tod.capitalize()
         if bi == title_beat:
@@ -290,6 +292,11 @@ def plan(ep, lo=None, hi=None):
                          "start": (beat_frames - off_frames) / FPS,
                          "stamp_at": (beat_frames + card_frames - off_frames) / FPS,
                          "show": bi > title_beat and LABEL_HOLD > 0})
+            if rows[-1]["show"] and place and (place_sub or THAI.search(place)):
+                rows[-1]["show"] = False                  # libass draws it, as a place caption
+                stamp_at = rows[-1]["stamp_at"]
+                events.append({"kind": "place", "text": place, "sub": place_sub or tod, "pos": None,
+                               "start": stamp_at, "end": stamp_at + LABEL_HOLD})
     body_end = frames / FPS                                   # whole episode, for the envelope
     show_end = hi == nbeats
     body_frames = sel_end - off_frames
@@ -313,19 +320,29 @@ def plan(ep, lo=None, hi=None):
     order = sorted(EP)
     series_line = FIRST_SERIES_LINE if ep == order[0] else SERIES_LINE
     is_last = ep == order[-1]
+    hold = r(min(TITLE_HOLD, max(2.5, (title_shot_len or TITLE_HOLD) - 0.3)))
+    lettered = "title_sub" in meta or bool(THAI.search(meta["title"]))
+    if lettered and title_at is not None:
+        events.append({"kind": "title", "text": meta["title"], "sub": meta.get("title_sub", ""),
+                       "start": title_at, "end": title_at + hold})
+    end_card = {"big": END_LAST if is_last else f"Episode {int(ep):02d}",
+                "small": END_LAST_SUB if is_last else END_SUB_FMT.format(batch=meta.get("batch", ""), ep=int(ep)),
+                "credit": CREDIT}
+    end_by_libass = any(THAI.search(text) for text in end_card.values())
+    if end_by_libass and show_end:
+        events.append({"kind": "end", "text": end_card["big"], "sub": end_card["small"], "credit": CREDIT,
+                       "start": body_frames / FPS, "end": total})
     return {
         "ep": ep, "lo": lo, "hi": hi, "nbeats": nbeats, "shots": shots, "rows": rows,
         "segments": segments, "events": events,
         "title_at": title_at, "show_end": show_end,
-        "hold": r(min(TITLE_HOLD, max(2.5, (title_shot_len or TITLE_HOLD) - 0.3))),
+        "hold": hold, "lettered": lettered, "end_by_libass": end_by_libass,
         "body_frames": body_frames, "total_frames": total_frames, "total": total,
         "bed": bed_tracks(ep, beat_spans), "bed_from": bed_from,
         "bed_pts": slice_env(pts, bed_from, bed_from + total) if partial else pts,
         "title": {"eyebrow": series_line, "title": meta["title"],
                   "sub": TITLE_SUB_FMT.format(ep=int(ep), batch=meta.get("batch", ""), stamp=title_stamp.upper())},
-        "end": {"big": END_LAST if is_last else f"Episode {int(ep):02d}",
-                "small": END_LAST_SUB if is_last else END_SUB_FMT.format(batch=meta.get("batch", ""), ep=int(ep)),
-                "credit": CREDIT},
+        "end": end_card,
     }
 
 
@@ -346,15 +363,13 @@ def layers(P):
     ep = P["ep"]
     d = LAYERS / f"e{ep}"; d.mkdir(parents=True, exist_ok=True)
     canvas = (CANVAS_W, CANVAS_H)
-    drawn_by_pillow = [*P["title"].values(), *P["end"].values(), *(row["stamp"] for row in P["rows"] if row["show"])]
-    if any("\u0e00" <= ch <= "\u0e7f" for text in drawn_by_pillow for ch in text):
-        print("  ! Thai in the title, a stamp or the end card: Pillow misplaces its marks; "
-              "use a caption or day card for Thai")
     cut = CUTS / f"e{ep}.json"
-    if not fresh(d / "title.png", cut):
+    if not P["lettered"] and not fresh(d / "title.png", cut):
         render_title(DESIGN, canvas, P["title"]["eyebrow"], P["title"]["title"], P["title"]["sub"]).save(d / "title.png")
     if not fresh(d / "end.png", cut):
-        render_end(DESIGN, canvas, P["end"]["big"], P["end"]["small"], P["end"]["credit"]).save(d / "end.png")
+        end_card = (render_day_card(DESIGN, canvas) if P["end_by_libass"] else
+                    render_end(DESIGN, canvas, P["end"]["big"], P["end"]["small"], P["end"]["credit"]))
+        end_card.save(d / "end.png")
     whole = plan(ep)
     if any("day_card" in segment for segment in whole["segments"]) and not fresh(d / "day-card.png", cut):
         render_day_card(DESIGN, canvas).save(d / "day-card.png")
@@ -384,6 +399,32 @@ def frozen(shot):
     hold = f",loop=loop={held}:size=1:start={frame},setpts=N/{FPS}/TB"
     grey = f",hue=s=0:enable='between(n,{frame + 1},{frame + held})'" if shot["bw"] else ""
     return hold + grey
+
+
+def stamp_label(value):
+    """(place, second line) of a stamps.json entry: a name, or {"text": ..., "sub": ...}."""
+    if isinstance(value, dict):
+        return value["text"], value.get("sub", "")
+    return value, ""
+
+
+def blurred(shot, i, width, height):
+    """Filters that average the shot's private box down to a few pixels and lay it back in place."""
+    if not shot.get("blur"):
+        return ""
+    box_width, box_height, left_points, top_points = blur_box(shot, width, height)
+    seconds = shot["out"] - shot["in"] + 1
+    left = f"2*trunc(({env_expr(slice_env(left_points, 0, seconds))})/2)"
+    top = f"2*trunc(({env_expr(slice_env(top_points, 0, seconds))})/2)"
+    cell = min(box_width, box_height) / BLUR_CELLS
+    small = f"{max(2, round(box_width / cell))}:{max(2, round(box_height / cell))}"
+    frame = 1 / FPS                             # one frame early and late: a private detail must not flash
+    begin = shot["blur"]["in"] - shot["in"] - frame
+    end = shot["blur"]["out"] - shot["in"] + frame
+    return (f"split[p{i}][q{i}];[q{i}]crop={box_width}:{box_height}:x='{left}':y='{top}',"
+            f"scale={small}:flags=area,scale={box_width}:{box_height}:flags=bicubic[r{i}];"
+            f"[p{i}][r{i}]overlay=eval=frame:x='if(between(t,{f6(begin)},{f6(end)}),{left},{width})':y='{top}',"
+            f"format=yuv420p,")
 
 
 def bed_inputs(P, n):
@@ -448,7 +489,8 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
         spec = ["-ss", f6(s["ss"]), "-i", s["src"]]
         if mode != "audio":
             ins += spec
-            fl.append(f"[{n}:v]setpts=PTS-STARTPTS,fps={FPS},{geo},format=yuv420p,{graded(s['grade'])}"
+            fl.append(f"[{n}:v]setpts=PTS-STARTPTS,fps={FPS},{geo},format=yuv420p,"
+                      f"{blurred(s['source'], i, ow, oh)}{graded(s['grade'])}"
                       f"select='lt(n\\,{s['nf']})',setpts=PTS-STARTPTS{frozen(s)}[v{i}];")
             n += 1
         if mode == "video":
@@ -503,7 +545,8 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
     v = "bodyv"
     span = P["total_frames"] + FPS
     for kind, src, st, hold, fin, fout in (
-            [("title", ldir / "title.png", P["title_at"], P["hold"], 0.7, 0.6)] if P["title_at"] is not None else []) + [
+            [("title", ldir / "title.png", P["title_at"], P["hold"], 0.7, 0.6)]
+             if P["title_at"] is not None and not P["lettered"] else []) + [
             (f"s{row['beat']}", ldir / f"stamp-{row['beat']}.png", row["stamp_at"], LABEL_HOLD, 0.5, 0.5)
             for row in P["rows"] if row["show"]]:
         ins += ["-i", str(src)]

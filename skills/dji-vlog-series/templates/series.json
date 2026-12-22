@@ -16,7 +16,7 @@
   "handle": 1.0,
 
   "episodes": {
-    "01": {"title": "<film title>", "batch": "<date label, e.g. 14-15 FEB>"}
+    "01": {"title": "<film title>", "title_sub": "<small second line, e.g. PLACE IN ENGLISH · DATE>", "batch": "<date label, e.g. 14-15 FEB>"}
   },
 
   "bed": {"01": [
@@ -50,7 +50,8 @@
       "sans_weight": 700,
       "speech": "assets/fonts/IBMPlexSansThai-SemiBold.ttf",
       "comment": "assets/fonts/Mali-Bold.ttf",
-      "place": "assets/fonts/Prompt-SemiBold.ttf"
+      "place": "assets/fonts/Prompt-SemiBold.ttf",
+      "title": "assets/fonts/Pattaya-Regular.ttf"
     },
     "text_scale": 1.0
   },

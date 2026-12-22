@@ -27,7 +27,7 @@ every clip the cut lists use.
 ## 7. Fonts, layers, music, stamps, captions, thumbnails
 
 **Fonts.** `python scripts/fetch_fonts.py --out <project>/assets/fonts` once per project: the
-Montserrat variable face, IBM Plex Mono and three Thai caption faces, with their OFL licences. `design.fonts.sans` / `.mono`
+Montserrat variable face, IBM Plex Mono and four faces that hold Thai, with their OFL licences. `design.fonts.sans` / `.mono`
 in `series.json` point at the two files; `sans_weight` picks the variable instance.
 
 **Text layers.** `scripts/textlayers.py` draws four kinds with Pillow:

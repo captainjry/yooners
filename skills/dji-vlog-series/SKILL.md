@@ -141,8 +141,8 @@ Every other run takes cut changes as timecodes in chat.
 - Contact-sheet tiles carry no labels: rows map to clips through `sheet-manifest.json`, in order.
 - Subtitle cues split on word timestamps can cut a word in two in scripts without spaces; a
   native speaker checks the SRT at the lock.
-- The title card, stamps, end card and thumbnail are drawn by Pillow and take Latin text; Thai goes
-  in captions and day cards, which libass shapes.
+- Thumbnail text is drawn by Pillow and takes Latin only. Thai in the title, stamps, end card,
+  captions and day cards is drawn by libass, which shapes it.
 - Text layers are drawn with FreeType, so a series first designed in CSS keeps its design but not
   a bit-identical raster. Sizes in `series.json` are canvas pixels tuned at 4K; a 1080p series
   sets `text_scale` 0.5.

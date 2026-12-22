@@ -7,8 +7,8 @@ Writes <dir>/proxies/*.mp4 (testsrc2 + a sine tone per clip, encoded like a real
 keyframe every second) with _ranges.json, a two-beat cut list in <dir>/clip-review/e01.json whose
 in/out points are deliberately off the frame grid, stamps.json, frame-index.json, a looping bed,
 and series.json for a 1080p canvas. --film adds every film-style feature: a grade and an override,
-the three caption kinds in Thai, two music tracks, a day card, a black-and-white freeze and a title
-over the second shot; it needs the Thai fonts from fetch_fonts.py. Nothing here touches a real project: it exists so the episode
+the three caption kinds, a lettered title over the second shot and an end card in Thai, two music
+tracks, a day card, a moving blur and a black-and-white freeze; it needs the Thai fonts from fetch_fonts.py. Nothing here touches a real project: it exists so the episode
 renderer can be proved on any machine, and so a change to the graph can be checked in a minute.
 """
 import argparse, json, subprocess, sys
@@ -105,9 +105,11 @@ if A.film:
         {"kind": "comment", "in": 1.5, "out": 5.0, "text": "(กล้วยปิ้งของผู้ใหญ่ อุ๊ย!)", "pos": [0.7, 0.35]},
         {"kind": "speech", "in": 3.0, "out": 6.0, "text": "ที่นี่น้ำใสมาก<br>กล้วยปิ้งก็อร่อย"}]
     preview[1]["title"] = True
+    preview[2]["blur"] = {"in": 2.0, "out": 6.0, "keys": [{"at": 2.0, "rect": [0.1, 0.3, 0.12, 0.3]},
+                                                          {"at": 5.0, "rect": [0.7, 0.5, 0.12, 0.3]}]}
     preview[2]["grade"] = "{film},curves=master='0/0 0.5/0.35 1/1'"
     cut["beats"][1]["day_card"] = {"title": "วันที่ 2", "sub": "ที่นี่ น้ำ ผู้ใหญ่ · 7 SEP"}
-    scene[0]["captions"] = [{"kind": "place", "in": 0.4, "out": 3.4, "text": "หมู่บ้านที่นี่"}]
+    scene[0]["captions"] = [{"kind": "place", "in": 0.4, "out": 3.4, "text": "หมู่บ้านที่นี่", "sub": "VILLAGE"}]
     scene[1]["grade"] = ""
     scene[2]["freeze"] = {"at": 5.0, "hold": 1.2, "bw": True}
     scene[2]["captions"] = [
@@ -154,9 +156,12 @@ if A.film:
     CONFIG["grade"] = ("curves=master='0/0.045 0.12/0.14 0.5/0.53 0.8/0.77 1/0.92':blue='0/0 1/0.975',"
                        "vibrance=intensity=-0.08")
     CONFIG["stamp_hold"] = 0
+    CONFIG["episodes"]["01"] = {"title": "น้ำที่นี่", "title_sub": "A FIXTURE FILM", "batch": "6 SEP"}
+    CONFIG["text"]["end_last"] = "แล้วเจอกันที่นี่"
     CONFIG["text"]["credit"] = "MUSIC · A LOW SINE WAVE<br>MUSIC · A HIGH SINE WAVE"
     CONFIG["design"]["fonts"]["speech"] = str(fonts / "IBMPlexSansThai-SemiBold.ttf").replace("\\", "/")
     CONFIG["design"]["fonts"]["comment"] = str(fonts / "Mali-Bold.ttf").replace("\\", "/")
+    CONFIG["design"]["fonts"]["title"] = str(fonts / "Pattaya-Regular.ttf").replace("\\", "/")
     CONFIG["design"]["fonts"]["place"] = str(fonts / "Prompt-SemiBold.ttf").replace("\\", "/")
 json.dump(CONFIG, open(OUT / "series.json", "w"), indent=1)
 

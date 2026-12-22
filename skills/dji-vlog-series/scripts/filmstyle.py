@@ -1,4 +1,4 @@
-"""Film style: freeze and day-card timing, burned-in captions, music tracks.
+"""Film style: freeze and day-card timing, captions, lettered title, blur, music tracks.
 
   python filmstyle.py --selftest
 
@@ -6,15 +6,19 @@ Imported by build_episodes.py, build_subtitles.py and check_cut_list.py, so the 
 and the validator place every caption with the same arithmetic. Optional cut-list keys:
 
   shot  "captions": [{"kind": "speech|comment|place", "in": 12.4, "out": 14.0, "text": "...",
-                      "pos": [0.7, 0.3]}]     pos: comment only, centre as a fraction of the screen
+                      "pos": [0.7, 0.3]}]     pos: comment only, centre as a fraction of the screen;
+                                              "sub": place only, a smaller second line
+        "blur": {"in": 9.5, "out": 11.0, "keys": [{"at": 9.5, "rect": [x, y, w, h]}, ...]}
+                                              rect in fractions of the screen, moving between keys
         "freeze": {"at": 13.2, "hold": 1.0, "bw": true}
         "grade": "<ffmpeg filters>"           "title": true
   beat  "day_card": {"title": "...", "sub": "..."}
 
-All times are seconds of the source clip. <br> in a text breaks the line. Captions are written as
-ASS and drawn by ffmpeg's libass, which shapes Thai; Pillow without raqm misplaces its vowels and
-tone marks.
+All times are seconds of the source clip. <br> in a text breaks the line. Captions, and any
+title, stamp or end card with Thai in it, are written as ASS and drawn by ffmpeg's libass, which
+shapes Thai; Pillow without raqm misplaces its vowels and tone marks.
 """
+import math
 import re
 import sys
 from pathlib import Path
@@ -27,7 +31,10 @@ CAPTION_FONTS = {
     "speech": "assets/fonts/IBMPlexSansThai-SemiBold.ttf",
     "comment": "assets/fonts/Mali-Bold.ttf",
     "place": "assets/fonts/Prompt-SemiBold.ttf",
+    "title": "assets/fonts/Pattaya-Regular.ttf",
 }
+THAI = re.compile("[\u0e00-\u0e7f]")
+BLUR_CELLS = 6                    # the short side of a blurred box is averaged down to this many pixels
 LINE_BREAK = re.compile(r"<br\s*/?>|\n")
 
 
@@ -87,11 +94,47 @@ def caption_events(shot, shot_start, fps):
             "kind": caption["kind"],
             "text": caption["text"],
             "pos": caption.get("pos"),
+            "sub": caption.get("sub", ""),
             "start": shot_start + screen_time(shot, first, fps),
             "end": shot_start + screen_time(shot, last, fps, is_end=True),
         }
         events.append(event)
     return events
+
+
+def blur_errors(blur):
+    """Mistakes in one shot's blur, or an empty list."""
+    if not blur:
+        return []
+    if not blur.get("keys") or blur["in"] >= blur["out"]:
+        return ["needs in < out and at least one key"]
+    problems = []
+    times = [key["at"] for key in blur["keys"]]
+    if times != sorted(set(times)):
+        problems.append("keys must be in time order")
+    for key in blur["keys"]:
+        if len(key["rect"]) != 4 or not (0 < key["rect"][2] <= 1 and 0 < key["rect"][3] <= 1):
+            problems.append(f"rect {key['rect']} is not [x, y, width, height] in fractions of the screen")
+    return problems
+
+
+def blur_box(shot, width, height):
+    """The blur on a width x height picture, in shot time: a box of one size that covers every key.
+
+    Returns its even pixel size and the points of its left and top edge, kept inside the picture.
+    """
+    keys = shot["blur"]["keys"]
+    box_width = min(width, 2 * math.ceil(max(key["rect"][2] for key in keys) * width / 2))
+    box_height = min(height, 2 * math.ceil(max(key["rect"][3] for key in keys) * height / 2))
+    left_points, top_points = [], []
+    for key in keys:
+        x, y, w, h = key["rect"]
+        left = (x + w / 2) * width - box_width / 2
+        top = (y + h / 2) * height - box_height / 2
+        at = key["at"] - shot["in"]
+        left_points.append({"t": at, "v": round(min(max(left, 0), width - box_width), 1)})
+        top_points.append({"t": at, "v": round(min(max(top, 0), height - box_height), 1)})
+    return box_width, box_height, left_points, top_points
 
 
 def style_errors(cut):
@@ -109,6 +152,7 @@ def style_errors(cut):
                 errors.append(f"{where}: freeze at {freeze['at']} is outside the shot")
             if freeze and freeze["hold"] <= 0:
                 errors.append(f"{where}: freeze hold must be above 0")
+            errors += [f"{where}: blur {problem}" for problem in blur_errors(shot.get("blur"))]
             for caption in shot.get("captions", []):
                 label = f"{where}: caption {caption.get('text', '')!r}"
                 if caption.get("kind") not in CAPTION_KINDS:
@@ -119,6 +163,8 @@ def style_errors(cut):
                 if pos is not None and (caption.get("kind") != "comment" or len(pos) != 2
                                         or not all(0 <= p <= 1 for p in pos)):
                     errors.append(f"{label} pos is for comments: [x, y], each 0 to 1")
+                if caption.get("sub") and caption.get("kind") != "place":
+                    errors.append(f"{label} sub is for place captions")
                 on_freeze = bool(freeze) and caption["in"] == caption["out"] == freeze["at"]
                 if caption["in"] >= caption["out"] and not on_freeze:
                     errors.append(f"{label} in {caption['in']} >= out {caption['out']}")
@@ -175,7 +221,7 @@ def caption_fonts(cfg, project):
         if not path.exists():
             raise SystemExit(f"caption font missing: {path}  (run scripts/fetch_fonts.py or set design.fonts)")
     if len({path.parent for path in fonts.values()}) > 1:
-        raise SystemExit("design.fonts speech, comment and place must sit in one directory")
+        raise SystemExit("design.fonts speech, comment, place and title must sit in one directory")
     return fonts
 
 
@@ -209,8 +255,62 @@ class CaptionFont:
         return self.face.getlength(line) * self.em_px / 1000
 
 
+def title_lines(event, design, canvas, fonts):
+    """The lettered film title over live picture: big tilted letters that write on from the left, a
+    brush stroke under them, and a small spaced second line."""
+    width, height = canvas
+    look = design.d
+    letters = CaptionFont(fonts["title"], design.px("lettering_size"))
+    widest = max(letters.width(line) for line in LINE_BREAK.split(event["text"]))
+    fit = min(1.0, 0.86 * width / widest)
+    letter_height = letters.em_px * fit
+    size = letters.ass_size * fit
+    text_width = widest * fit
+    centre, middle = look["lettering_pos"][0] * width, look["lettering_pos"][1] * height
+    rows = len(LINE_BREAK.split(event["text"]))
+    tilt = look["lettering_tilt"]
+    stroke_width = text_width * 0.62
+    stroke_height = letter_height * 0.12
+    stroke_y = middle + letter_height * (0.52 + 0.62 * (rows - 1))
+    sub_y = stroke_y + letter_height * 0.26
+    text = ass_text(event["text"])
+    begin, end = ass_time(event["start"]), ass_time(event["end"])
+
+    def write_on(delay, duration):
+        left, right = centre - text_width * 0.6, centre + text_width * 0.6
+        return (f"\\clip({left:.0f},0,{left:.0f},{height})"
+                f"\\t({delay},{delay + duration},\\clip({left:.0f},0,{right:.0f},{height}))")
+
+    drop = letter_height * 0.035
+    soft = letter_height * 0.035
+    shadow = (f"{{\\pos({centre:.0f},{middle + drop:.0f})\\frz{tilt}\\fs{size:.1f}\\1c&H000000&\\1a&H28&"
+              f"\\blur{soft:.1f}\\fad(0,500){write_on(0, 900)}}}{text}")
+    face = (f"{{\\pos({centre:.0f},{middle:.0f})\\frz{tilt}\\fs{size:.1f}\\fad(0,500){write_on(0, 900)}}}{text}")
+    w, h = stroke_width, stroke_height
+    path = (f"m 0 {h:.0f} b {w * .30:.0f} {h * .10:.0f} {w * .70:.0f} {-h * .05:.0f} {w:.0f} {h * .25:.0f} "
+            f"b {w * .72:.0f} {h * .45:.0f} {w * .34:.0f} {h * .62:.0f} 0 {h:.0f}")
+    stroke = (f"{{\\pos({centre:.0f},{stroke_y:.0f})\\frz{tilt}\\1c{ass_colour(look['comment_color'])}&"
+              f"\\fad(0,500){write_on(700, 500)}\\p1}}{path}")
+    lines = [f"Dialogue: 0,{begin},{end},title,,0,0,0,,{shadow}",
+             f"Dialogue: 1,{begin},{end},title,,0,0,0,,{face}",
+             f"Dialogue: 1,{begin},{end},title,,0,0,0,,{stroke}"]
+    if event["sub"]:
+        sub = CaptionFont(fonts["place"], design.px("lettering_sub_size"))
+        spacing = sub.em_px * 0.14
+        small = (f"\\pos({centre:.0f},{sub_y:.0f})\\frz{tilt}\\fn{sub.name}\\fs{sub.ass_size:.1f}\\fsp{spacing:.1f}")
+        late = "\\alpha&HFF&\\t(900,1300,\\alpha&H00&)\\t({out},{end},\\alpha&HFF&)"
+        length = int((event["end"] - event["start"]) * 1000)
+        late = late.replace("{out}", str(length - 500)).replace("{end}", str(length))
+        lines.append(f"Dialogue: 1,{begin},{end},title,,0,0,0,,{{{small}\\bord{sub.em_px * .03:.1f}"
+                     f"\\3c{ass_colour(look['caption_outline'])}&\\blur{sub.em_px * .03:.1f}{late}}}{ass_text(event['sub'])}")
+    return lines
+
+
 def build_ass(events, design, canvas, fonts):
-    """(ASS document, warnings) for events on one timeline; day-card events have kind "day"."""
+    """(ASS document, warnings) for events on one timeline.
+
+    Besides the caption kinds: "day" (day-card text), "title" (lettered title), "end" (end card).
+    """
     width, height = canvas
     look = design.d
     speech = CaptionFont(fonts["speech"], design.px("speech_size"))
@@ -218,6 +318,10 @@ def build_ass(events, design, canvas, fonts):
     place = CaptionFont(fonts["place"], design.px("place_size"))
     day = CaptionFont(fonts["place"], design.px("day_size"))
     day_sub = CaptionFont(fonts["place"], design.px("day_sub_size"))
+    place_sub = CaptionFont(fonts["place"], design.px("place_sub_size"))
+    end = CaptionFont(fonts["title"], design.px("day_size"))
+    end_sub = CaptionFont(fonts["place"], design.px("place_sub_size"))
+    end_credit = CaptionFont(fonts["place"], design.px("end_credit_size"))
     outline = ass_colour(look["caption_outline"])
 
     def style(name, font, colour, border, shadow, align, side=0.0, bottom_or_top=0.0):
@@ -240,6 +344,8 @@ def build_ass(events, design, canvas, fonts):
         style("speech", speech, look["speech_color"], border, 0, 2, 0, design.px("speech_bottom")),
         style("comment", comment, look["comment_color"], border * 1.4, 0, 5),
         style("place", place, look["paper"], border * 0.5, border * 0.7, 7, design.px("place_left"), design.px("place_top")),
+        style("title", CaptionFont(fonts["title"], design.px("lettering_size")), look["paper"], 0, 0, 5),
+        style("end", end, look["ink"], 0, 0, 5),
         style("day", day, look["ink"], 0, 0, 5),
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -247,6 +353,9 @@ def build_ass(events, design, canvas, fonts):
     warnings = []
     for event in events:
         kind = event["kind"]
+        if kind == "title":
+            lines += title_lines(event, design, canvas, fonts)
+            continue
         text = ass_text(event["text"])
         if kind == "speech":
             font, tags, centre = speech, "", 0.5
@@ -256,6 +365,18 @@ def build_ass(events, design, canvas, fonts):
             tags = f"{{\\pos({centre * width:.0f},{middle * height:.0f})\\fad(120,120)}}"
         elif kind == "place":
             font, tags, centre = place, "{\\fad(350,350)}", None
+            if event["sub"]:
+                text += f"\\N{{\\fs{place_sub.ass_size:.2f}\\fsp{place_sub.em_px * .08:.1f}}}{ass_text(event['sub'])}"
+        elif kind == "end":
+            font, tags, centre = end, "{\\fad(800,0)}", 0.5
+            if event["sub"]:
+                text += (f"\\N{{\\fn{end_sub.name}\\fs{end_sub.ass_size:.2f}\\c{ass_colour(look['accent'])}&}}"
+                         f"{ass_text(event['sub'])}")
+            if event["credit"]:
+                credit_bottom = height - design.px("end_credit_bottom")
+                lines.append(f"Dialogue: 0,{ass_time(event['start'])},{ass_time(event['end'])},end,,0,0,0,,"
+                             f"{{\\an2\\pos({width / 2:.0f},{credit_bottom:.0f})\\fn{end_credit.name}\\fs{end_credit.ass_size:.2f}"
+                             f"\\c{ass_colour(look['accent'])}&\\fad(800,0)}}{ass_text(event['credit'])}")
         else:
             font, tags, centre = day, "{\\fad(200,0)}", 0.5
             if event["sub"]:
@@ -301,6 +422,13 @@ def run_selftest():
         {"kind": "speech", "in": 3.0, "out": 3.0, "text": "x"}])
     errors = style_errors({"beats": [{"card": "one", "day_card": {"sub": "x"}, "shots": [bad, bad]}]})
     assert len(errors) == 1 + 2 * 7 + 1, errors
+
+    moving = dict(plain, blur={"in": 1.5, "out": 4.0, "keys": [
+        {"at": 2.0, "rect": [0.1, 0.1, 0.2, 0.2]}, {"at": 3.0, "rect": [0.9, 0.1, 0.1, 0.4]}]})
+    assert blur_box(moving, 1000, 500) == (200, 200, [{"t": 1.0, "v": 100.0}, {"t": 2.0, "v": 800}],
+                                           [{"t": 1.0, "v": 0}, {"t": 2.0, "v": 50.0}]), blur_box(moving, 1000, 500)
+    assert blur_errors(moving["blur"]) == []
+    assert len(blur_errors({"in": 1, "out": 2, "keys": [{"at": 2, "rect": [0, 0, 9, 9]}, {"at": 1, "rect": [0]}]})) == 3
 
     beat = {"day_card": {"title": "Day 2"}}
     assert day_card_frames(beat, {"fps": 25, "day_card_hold": 2.0}) == 50

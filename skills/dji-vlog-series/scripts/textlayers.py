@@ -42,7 +42,8 @@ DEFAULTS = {
     "caption_outline": "#1E1E1E", "caption_border": 7,
     "speech_size": 130, "speech_color": "#FFFFFF", "speech_bottom": 110,
     "comment_size": 180, "comment_color": "#FFE45C", "comment_pos": [0.5, 0.3],
-    "place_size": 130, "place_left": 110, "place_top": 90,
+    "place_size": 130, "place_sub_size": 62, "place_left": 110, "place_top": 90,
+    "lettering_size": 680, "lettering_sub_size": 96, "lettering_pos": [0.5, 0.42], "lettering_tilt": 3,
     "day_size": 240, "day_sub_size": 96,
 }
 
