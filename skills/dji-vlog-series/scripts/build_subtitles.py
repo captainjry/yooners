@@ -1,6 +1,8 @@
 """Step 7: subtitle sidecars (SRT) per episode, remapped from the source transcripts through the cut.
 
-Sidecars, not burned-in: YouTube can then translate them and the picture stays clean.
+YouTube can translate a sidecar. When an episode's cut list holds "speech" captions, the ones a film
+burns in, the SRT is exactly those and the transcripts are not read; otherwise the cues come from
+the transcripts by the rules below.
 
   python build_subtitles.py --config <project>/series.json --transcripts <review>/transcripts \
       --out <project>/renders/subtitles
@@ -29,6 +31,8 @@ inline synthetic checks and exits, touching no project files.
 """
 import argparse, json, re
 from pathlib import Path
+
+from filmstyle import LINE_BREAK, caption_events, day_card_frames, screen_time, shot_screen_frames
 
 AP = argparse.ArgumentParser()
 AP.add_argument("--config", help="series.json; supplies cut_lists, stamps, lang and the subtitles block")
@@ -149,8 +153,9 @@ def path_of(flag, value):
 A.cut_lists = path_of(A.cut_lists, CFG.get("cut_lists"))
 A.transcripts = path_of(A.transcripts, CFG.get("transcripts"))
 A.out = path_of(A.out, SUB.get("out"))
-if not (A.cut_lists and A.transcripts and A.out):
-    AP.error("cut lists, transcripts and out are each needed, from a flag or from --config")
+if not (A.cut_lists and A.out):
+    AP.error("cut lists and out are each needed, from a flag or from --config")
+FPS = CFG.get("fps", 25)
 A.lang = A.lang or CFG.get("lang") or "th"
 A.max_cue = setting(A.max_cue, "max_cue", 6.0)
 A.max_no_speech = setting(A.max_no_speech, "max_no_speech", 0.6)
@@ -163,13 +168,38 @@ STAMPS = path_of(A.stamps, CFG.get("stamps"))
 WHITELIST = Rules(SUB.get("speech_script", ""), SUB.get("drop_scripts", []), SUB.get("keep_words", []),
                   json.load(open(STAMPS, encoding="utf-8")) if STAMPS and STAMPS.exists() else None)
 
+def burned_cues(cut):
+    """The speech captions burned into the picture, as (start, end, text)."""
+    cues, frames = [], 0
+    for beat in cut["beats"]:
+        frames += day_card_frames(beat, CFG)
+        for shot in beat["shots"]:
+            for event in caption_events(shot, frames / FPS, FPS):
+                if event["kind"] == "speech":
+                    cues.append((event["start"], event["end"], LINE_BREAK.sub("\n", event["text"])))
+            frames += shot_screen_frames(shot, FPS)
+    return sorted(cues)
+
+def write_srt(ep, cues):
+    with open(OUT / f"e{ep}.{A.lang}.srt", "w", encoding="utf-8-sig") as f:
+        for i, (a, b, text) in enumerate(cues, 1):
+            f.write(f"{i}\n{ts(a)} --> {ts(b)}\n{text}\n\n")
+
 total = 0
 for p in sorted(Path(A.cut_lists).glob("e??.json")):
     d = json.load(open(p, encoding="utf-8")); ep = d["episode"]
-    t = 0.0; cues = []
+    cues = burned_cues(d)
+    if cues:
+        write_srt(ep, cues)
+        total += len(cues); print(f"e{ep}: {len(cues)} cues, from the burned-in speech captions")
+        continue
+    if not A.transcripts:
+        AP.error(f"e{ep} has no speech captions in its cut list, so --transcripts is needed")
+    frames = 0
     for beat in d["beats"]:
+        frames += day_card_frames(beat, CFG)
         for s in beat["shots"]:
-            dur = s["out"] - s["in"]
+            t = frames / FPS
             if s.get("audio") != "music-only" and s.get("subtitles", True):
                 tr = json.load(open(Path(A.transcripts) / (Path(s["file"]).stem + ".json"), encoding="utf-8"))
                 for seg in tr["segments"]:
@@ -191,15 +221,16 @@ for p in sorted(Path(A.cut_lists).glob("e??.json")):
                             ctext = degenerate("".join(w["w"] for w in ws).strip(), WHITELIST)
                             if ctext is None: continue
                             for pat, rep in FIXES: ctext = re.sub(pat, rep, ctext, flags=re.I)
-                            cues.append((t + ws[0]["s"] - s["in"],
-                                         t + min(ws[-1]["e"], s["out"]) - s["in"], ctext))
+                            cues.append((t + screen_time(s, ws[0]["s"], FPS),
+                                         t + screen_time(s, min(ws[-1]["e"], s["out"]), FPS), ctext))
                     elif b - a > A.max_cue:
                         # few/no word timestamps: clamp a long cue to max_cue from its start
                         # (fix 2026-09-11: sparse-word segments escaped the max_cue rule)
-                        cues.append((t + a - s["in"], t + a + A.max_cue - s["in"], text))
+                        start = t + screen_time(s, a, FPS)
+                        cues.append((start, start + A.max_cue, text))
                     else:
-                        cues.append((t + a - s["in"], t + b - s["in"], text))
-            t += dur
+                        cues.append((t + screen_time(s, a, FPS), t + screen_time(s, b, FPS), text))
+            frames += shot_screen_frames(s, FPS)
     cues = [c for c in cues if c[2]]
     fixed = []
     for a, b, text in cues:
@@ -227,8 +258,6 @@ for p in sorted(Path(A.cut_lists).glob("e??.json")):
         b = max(b, a + 1.0)
         if i + 1 < len(squashed): b = min(b, squashed[i+1][0] - 0.05)
         if b > a: cues.append((a, b, text))
-    with open(OUT / f"e{ep}.{A.lang}.srt", "w", encoding="utf-8-sig") as f:
-        for i, (a, b, text) in enumerate(cues, 1):
-            f.write(f"{i}\n{ts(a)} --> {ts(b)}\n{text}\n\n")
+    write_srt(ep, cues)
     total += len(cues); print(f"e{ep}: {len(cues)} cues")
 print("total", total)

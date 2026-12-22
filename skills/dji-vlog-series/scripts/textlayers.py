@@ -38,6 +38,12 @@ DEFAULTS = {
     "thumb_side": 56, "thumb_bottom": 52, "thumb_eyebrow_size": 24, "thumb_eyebrow_tracking": 5,
     "thumb_eyebrow_gap": 10, "thumb_size": 78, "thumb_tracking": -2.5, "thumb_line_height": 1.02,
     "thumb_scrim_from": 0.45, "thumb_scrim_alpha": 0.72,
+    # burned-in captions and day card (drawn by filmstyle.py through libass)
+    "caption_outline": "#1E1E1E", "caption_border": 7,
+    "speech_size": 130, "speech_color": "#FFFFFF", "speech_bottom": 110,
+    "comment_size": 180, "comment_color": "#FFE45C", "comment_pos": [0.5, 0.3],
+    "place_size": 130, "place_left": 110, "place_top": 90,
+    "day_size": 240, "day_sub_size": 96,
 }
 
 
@@ -217,10 +223,16 @@ def render_end(D, canvas, big, small, credit):
     img.alpha_composite(b_layer, (0, int(y)))
     img.alpha_composite(s_layer, (0, int(y + b_h + D.px("end_sub_gap"))))
     if credit:
-        c_layer, c_h = shadowed_block((W, int(fc.size * 2)), [credit], fc, D.px("end_credit_tracking"), 1.0,
+        credit_lines = re.split(r"<br\s*/?>|\n", credit)
+        c_layer, c_h = shadowed_block((W, int(fc.size * 2 * len(credit_lines))), credit_lines, fc, D.px("end_credit_tracking"), 1.0,
                                       rgb(D.d["accent"], int(255 * .7)), None, align="center")
         paste_block(img, c_layer, c_h, 0, D.px("end_credit_bottom"))
     return img
+
+
+def render_day_card(D, canvas):
+    """Day card background, opaque paper; its text may be Thai, so libass draws it."""
+    return Image.new("RGBA", canvas, rgb(D.d["paper"]))
 
 
 def render_thumb(D, still_path, eyebrow, title, size=(1280, 720)):
