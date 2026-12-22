@@ -47,9 +47,6 @@ plan computed:
 - **PASS** — frame-exact; hand it to QC.
 - **FAIL** — the file is short or long. Read `eNN.log`, fix the cause, re-render with `--force`.
   Do not patch a FAIL file.
-  An episode of ten shots or fewer renders picture and sound in one pass, and ffmpeg can end that
-  pass early, about one run in ten with the December 2023 build. Render it with `--split 1 --force`,
-  which keeps picture and sound apart.
 
 A non-zero ffmpeg exit prints the last 12 log lines and stops the run.
 

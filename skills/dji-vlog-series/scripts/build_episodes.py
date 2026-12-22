@@ -419,19 +419,23 @@ def mixdown(P, labels):
 
 
 def graph(P, ldir, ow, oh, mode="both", ass_file=None):
-    """Build (input args, filter script text, [vlabel, alabel]) for one render.
+    """Build (input args, picture graph, sound graph, [vlabel, alabel]) for one render.
 
     mode: "both" (picture and sound), "video" (a part of a split render), "audio" (the whole
     episode's sound in one pass, so a split render has no seam in the music).
 
-    No branch of this graph may end before its input does: ffmpeg cuts the whole output at the
+    Picture and sound are always separate graphs, even in one ffmpeg run. Two outputs of one graph
+    share its end: when the sound reaches its last sample first, ffmpeg closes the graph and drops the
+    picture still to come, so a run came out short whenever the sound was mixed ahead of the picture.
+
+    No branch of a graph may end before its input does: ffmpeg cuts the whole output at the
     first filter that reports EOF, so a trim/atrim after the cut silently truncates the episode
     (a 5 min episode came out 6 s long). Every cut is therefore made by dropping, not by ending -
     `select` on the video, a `volume` gate on the audio - and the input runs to its own EOF.
     For the same reason the shot audio is placed with adelay+amix instead of concat, which would
     need every segment to end exactly.
     """
-    ins, fl = [], []
+    ins, fl, sound_fl = [], [], []
     geo = (f"scale={ow}:{oh}:force_original_aspect_ratio=decrease,pad={ow}:{oh}:-1:-1,setsar=1")
     n = 0
     mix = []
@@ -455,25 +459,27 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
             fd = min(s["fade"], end / 3)
             label = f"a{i}" + ("" if k == 0 else f"_{k}")
             delay = f",adelay={f6(at * 1000)}:all=1" if at > 0 else ""
-            fl.append(f"[{n}:a]asetpts=PTS-STARTPTS,aresample=48000,"
-                      f"aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={f6(end)},"
-                      f"volume='{s['gain']}*lt(t\\,{f6(end)})':eval=frame,"
-                      f"afade=t=in:st=0:d={f6(fd)},afade=t=out:st={f6(end - fd)}:d={f6(fd)}"
-                      f"{delay}[{label}];")
+            sound_fl.append(f"[{n}:a]asetpts=PTS-STARTPTS,aresample=48000,"
+                            f"aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={f6(end)},"
+                            f"volume='{s['gain']}*lt(t\\,{f6(end)})':eval=frame,"
+                            f"afade=t=in:st=0:d={f6(fd)},afade=t=out:st={f6(end - fd)}:d={f6(fd)}"
+                            f"{delay}[{label}];")
             mix.append(f"[{label}]")
             n += 1
     # A still is read once and repeated by the loop filter: -loop 1 -t N ends the input with -t,
     # which loses the frames still in flight, and decoding a 4K PNG per frame is far too slow.
     def still(frames):
         return f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,settb=1/{FPS}"
-    if mode == "audio":
-        fl.append(f"anullsrc=r=48000:cl=stereo:d={f6(P['total'] + 0.5)},"
-                  f"aformat=sample_fmts=fltp:channel_layouts=stereo[spine];")
+    if mode != "video":                 # a silent spine keeps the track as long as the picture
+        sound_fl.append(f"anullsrc=r=48000:cl=stereo:d={f6(P['total'] + 0.5)},"
+                        f"aformat=sample_fmts=fltp:channel_layouts=stereo[spine];")
         mix.append("[spine]")
         bed_ins, bed_fl, bed_labels = bed_inputs(P, n)
-        ins += bed_ins; fl += bed_fl; mix += bed_labels
-        fl.append(mixdown(P, mix))
-        return ins, "\n".join(fl).rstrip(";"), [None, "aout"]
+        ins += bed_ins; sound_fl += bed_fl; mix += bed_labels; n += len(bed_labels)
+        sound_fl.append(mixdown(P, mix))
+    sound = "\n".join(sound_fl)
+    if mode == "audio":
+        return ins, "", sound, [None, "aout"]
     segs, nseg = "", len(P["segments"])
     for ci, segment in enumerate(P["segments"]):
         if "shot" in segment:
@@ -488,10 +494,6 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
                   f"format=yuv420p,fade=t=in:d=0.8[ve];")
         segs += "[ve]"; nseg += 1; n += 1
     fl.append(f"{segs}concat=n={nseg}:v=1:a=0[bodyv];")
-    if mode == "both":                  # a silent spine keeps the track as long as the picture
-        fl.append(f"anullsrc=r=48000:cl=stereo:d={f6(P['total'] + 0.5)},"
-                  f"aformat=sample_fmts=fltp:channel_layouts=stereo[spine];")
-        mix.append("[spine]")
 
     # Text layers. Each layer input runs the WHOLE timeline (plus a margin) and carries its fades
     # at absolute times: overlay ends the output at the shorter input, so a layer that stops early
@@ -516,11 +518,7 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
                   f"fontsdir={filter_path(caption_fonts(CFG, PROJ)["speech"].parent)}[vcap];")
         v = "vcap"
 
-    if mode == "both":
-        bed_ins, bed_fl, bed_labels = bed_inputs(P, n)
-        ins += bed_ins; fl += bed_fl; mix += bed_labels
-        fl.append(mixdown(P, mix))
-    return ins, "\n".join(fl).rstrip(";"), [v, "aout" if mode == "both" else None]
+    return ins, "\n".join(fl).rstrip(";"), sound, [v, "aout" if mode == "both" else None]
 
 
 def command(P, ldir, outfile, fscript, mode="both"):
@@ -532,12 +530,17 @@ def command(P, ldir, outfile, fscript, mode="both"):
         ass_file.write_text(document, encoding="utf-8")
         for warning in warnings:
             print(f"  ! {warning}")
-    ins, ftext, (v, a) = graph(P, ldir, ow, oh, mode, ass_file)
-    fscript.write_text(ftext, encoding="utf-8")
+    ins, picture, sound, (v, a) = graph(P, ldir, ow, oh, mode, ass_file)
+    fscript.write_text(sound if mode == "audio" else picture, encoding="utf-8")
+    scripts = ["-filter_complex_script", str(fscript)]
+    if mode == "both":
+        sound_script = Path(str(fscript).replace(".filter.txt", ".audio.filter.txt"))
+        sound_script.write_text(sound, encoding="utf-8")
+        scripts += ["-filter_complex_script", str(sound_script)]
     aud = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
     if mode == "audio":
         return (["ffmpeg", "-hide_banner", "-y", "-nostdin"] + ins +
-                ["-filter_complex_script", str(fscript), "-map", "[aout]", "-vn",
+                scripts + ["-map", "[aout]", "-vn",
                  "-t", f6(P["total"])] + aud + ["-progress", "pipe:1", "-nostats", str(outfile)])
     if A.cpu:
         enc = ["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p"]
@@ -547,7 +550,7 @@ def command(P, ldir, outfile, fscript, mode="both"):
                "-maxrate", "80M", "-bufsize", "160M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
     maps = ["-map", f"[{v}]"] + (["-map", f"[{a}]"] + aud if a else ["-an"])
     return (["ffmpeg", "-hide_banner", "-y", "-nostdin"] + ins +
-            ["-filter_complex_script", str(fscript)] + maps +
+            scripts + maps +
             ["-fps_mode", "cfr", "-r", str(FPS), "-frames:v", str(P["total_frames"]),
              "-t", f6(P["total"])] + enc +
             ["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(outfile)])
