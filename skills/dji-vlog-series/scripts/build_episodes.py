@@ -33,7 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from textlayers import Design, render_title, render_stamp, render_end, render_day_card
 from filmstyle import (BLUR_CELLS, THAI, blur_box, build_ass, caption_events, caption_fonts,
-                       day_card_frames, filter_path, freeze_frames, shot_cut_frames, shot_screen_frames,
+                       day_card_frames, filter_path, frame_rate, freeze_frames, shot_cut_frames, shot_screen_frames,
                        style_errors, track_windows)
 
 AP = argparse.ArgumentParser()
@@ -69,7 +69,8 @@ OUTDIR = path("output")
 DRAFTDIR = path("draft_output") if CFG.get("draft_output") else OUTDIR / "draft"
 LAYERS = path("layers") if CFG.get("layers") else PROJ / "layers"
 
-FPS = CFG.get("fps", 25)
+RATE = str(CFG.get("fps", 25))          # as written, for ffmpeg: "24000/1001" stays exact
+FPS = frame_rate(RATE)
 CANVAS_W, CANVAS_H = CFG.get("canvas", [1920, 1080])
 SLUG = CFG.get("slug", "series")
 FORMAT = CFG.get("format", "series")   # "series" = numbered episodes, "film" = one long film
@@ -399,7 +400,7 @@ def frozen(shot):
     if not shot["freeze"]:
         return ""
     frame, held = shot["freeze"]
-    hold = f",loop=loop={held}:size=1:start={frame},setpts=N/{FPS}/TB"
+    hold = f",loop=loop={held}:size=1:start={frame},settb=1/({RATE}),setpts=N"
     grey = f",hue=s=0:enable='between(n,{frame + 1},{frame + held})'" if shot["bw"] else ""
     return hold + grey
 
@@ -504,7 +505,7 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
         if mode != "audio":
             ins += DECODE + ["-ss", f6(s["ss"]), "-i", s["src"]]
             # The select sits before the scaling and the grade, so frames past the cut cost nothing there.
-            fl.append(f"[{n}:v]setpts=PTS-STARTPTS,fps={FPS},select='lt(n\\,{s['nf']})',"
+            fl.append(f"[{n}:v]setpts=PTS-STARTPTS,fps={RATE},select='lt(n\\,{s['nf']})',"
                       f"{gpu_scale(ow, oh)}{geo},format=yuv420p,"
                       f"{blurred(s['source'], i, ow, oh)}{graded(s['grade'])}"
                       f"setpts=PTS-STARTPTS{frozen(s)}[v{i}];")
@@ -527,7 +528,7 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
     # A still is read once and repeated by the loop filter: -loop 1 -t N ends the input with -t,
     # which loses the frames still in flight, and decoding a 4K PNG per frame is far too slow.
     def still(frames):
-        return f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,settb=1/{FPS}"
+        return f"loop=loop={frames - 1}:size=1:start=0,settb=1/({RATE}),setpts=N"
     if mode != "video":                 # a silent spine keeps the track as long as the picture
         sound_fl.append(f"anullsrc=r=48000:cl=stereo:d={f6(P['total'] + 0.5)},"
                         f"aformat=sample_fmts=fltp:channel_layouts=stereo[spine];")
@@ -559,7 +560,7 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
     # the blend is parked off-canvas (x = width) outside its window - overlay's enable= drops
     # frames in this ffmpeg build, moving x does not.
     v = "bodyv"
-    span = P["total_frames"] + FPS
+    span = P["total_frames"] + round(FPS)
     for kind, src, st, hold, fin, fout in (
             [("title", ldir / "title.png", P["title_at"], P["hold"], 0.7, 0.6)]
              if P["title_at"] is not None and not P["lettered"] else []) + [
@@ -585,7 +586,7 @@ def command(P, ldir, outfile, fscript, mode="both"):
     ass_file = None
     if P["events"] and mode != "audio":
         ass_file = Path(str(fscript).replace(".filter.txt", ".ass"))
-        document, warnings = build_ass(P["events"], DESIGN, (CANVAS_W, CANVAS_H), caption_fonts(CFG, PROJ))
+        document, warnings = build_ass(P["events"], DESIGN, (CANVAS_W, CANVAS_H), caption_fonts(CFG, PROJ), FPS)
         ass_file.write_text(document, encoding="utf-8")
         for warning in warnings:
             print(f"  ! {warning}")
@@ -610,7 +611,7 @@ def command(P, ldir, outfile, fscript, mode="both"):
     maps = ["-map", f"[{v}]"] + (["-map", f"[{a}]"] + aud if a else ["-an"])
     return (["ffmpeg", "-hide_banner", "-y", "-nostdin"] + ins +
             scripts + maps +
-            ["-fps_mode", "cfr", "-r", str(FPS), "-frames:v", str(P["total_frames"]),
+            ["-fps_mode", "cfr", "-r", RATE, "-frames:v", str(P["total_frames"]),
              "-t", f6(P["total"])] + enc +
             ["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(outfile)])
 

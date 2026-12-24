@@ -12,16 +12,18 @@ tracks, a day card, a moving blur and a black-and-white freeze; it needs the Tha
 renderer can be proved on any machine, and so a change to the graph can be checked in a minute.
 """
 import argparse, json, subprocess, sys
+from fractions import Fraction
 from pathlib import Path
 
 AP = argparse.ArgumentParser()
 AP.add_argument("--out", required=True, help="fixture directory (created)")
 AP.add_argument("--fonts", default="", help="directory holding the sans/mono TTFs")
-AP.add_argument("--fps", type=int, default=25)
+AP.add_argument("--fps", default="25", help="a number or a ratio such as 24000/1001")
 AP.add_argument("--size", default="1080p", choices=["1080p", "4k"], help="clip and canvas size")
 AP.add_argument("--beats", type=int, default=2, help="beats in the cut list (3 shots each)")
 AP.add_argument("--film", action="store_true", help='write format "film" (one long film) with every film-style feature')
 A = AP.parse_args()
+GOP = str(round(Fraction(A.fps)))
 
 OUT = Path(A.out).resolve()
 PROX = OUT / "proxies"
@@ -54,8 +56,8 @@ for stem, secs, hue, hz, _ in CLIPS:
          "-f", "lavfi", "-t", str(secs), "-i", f"testsrc2=size={W}x{H}:rate={A.fps}",
          "-f", "lavfi", "-t", str(secs), "-i", f"sine=frequency={hz}:sample_rate=48000",
          "-vf", f"hue=h={hue},drawbox=0:0:{W}:120:color=black@0.6:t=fill",
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", str(A.fps),
-         "-keyint_min", str(A.fps), "-bf", "0", "-pix_fmt", "yuv420p",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", GOP,
+         "-keyint_min", GOP, "-bf", "0", "-pix_fmt", "yuv420p",
          "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-shortest", str(dst)])
     print("clip", dst.name)
 

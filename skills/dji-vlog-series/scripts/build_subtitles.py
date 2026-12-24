@@ -32,7 +32,7 @@ inline synthetic checks and exits, touching no project files.
 import argparse, json, re
 from pathlib import Path
 
-from filmstyle import LINE_BREAK, caption_events, day_card_frames, screen_time, shot_screen_frames
+from filmstyle import LINE_BREAK, caption_events, day_card_frames, frame_rate, screen_time, shot_screen_frames
 
 AP = argparse.ArgumentParser()
 AP.add_argument("--config", help="series.json; supplies cut_lists, stamps, lang and the subtitles block")
@@ -155,7 +155,7 @@ A.transcripts = path_of(A.transcripts, CFG.get("transcripts"))
 A.out = path_of(A.out, SUB.get("out"))
 if not (A.cut_lists and A.out):
     AP.error("cut lists and out are each needed, from a flag or from --config")
-FPS = CFG.get("fps", 25)
+FPS = frame_rate(CFG.get("fps", 25))
 A.lang = A.lang or CFG.get("lang") or "th"
 A.max_cue = setting(A.max_cue, "max_cue", 6.0)
 A.max_no_speech = setting(A.max_no_speech, "max_no_speech", 0.6)

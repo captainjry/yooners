@@ -8,6 +8,10 @@ One proxy per source file, spanning `min(in) − handle … max(out) + handle` a
 that file in the series, so a clip two episodes share stays one file. Re-runs skip proxies that
 already cover their range.
 
+- **The camera's own frame rate**, in `--fps` and in `series.json` `fps`, exact ratio included
+  (`24000/1001`, quoted in the JSON). 23.976 clips in a 25 fps film repeat a frame every second, a hitch
+  in every moving shot. Clips shot at 29.97 still drop frames: in a shot without its own sound, slow
+  them to the film's rate instead (`setpts=1.25*PTS`), which shows every frame once.
 - **Final geometry, constant fps, `setsar=1`** — the proxy is already the render canvas, so the
   episode graph only cuts and overlays. Cut proxies at the **final** resolution: a 1080p set
   cannot produce a 4K final, and the re-cut costs an hour.

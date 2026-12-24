@@ -21,6 +21,7 @@ shapes Thai; Pillow without raqm misplaces its vowels and tone marks.
 import math
 import re
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 from PIL import ImageFont
@@ -39,6 +40,11 @@ LINE_BREAK = re.compile(r"<br\s*/?>|\n")
 
 
 # --- timing -------------------------------------------------------------------------------
+
+def frame_rate(value):
+    """Frames per second as a number, from 25 or from an exact ratio such as "24000/1001"."""
+    return float(Fraction(str(value)))
+
 
 def shot_cut_frames(shot, fps):
     """Frames the shot takes from its clip."""
@@ -67,7 +73,7 @@ def day_card_frames(beat, cfg):
     """Frames the beat's day card takes before its first shot."""
     if not beat.get("day_card"):
         return 0
-    return int(round(cfg.get("day_card_hold", DAY_CARD_HOLD) * cfg.get("fps", 25)))
+    return int(round(cfg.get("day_card_hold", DAY_CARD_HOLD) * frame_rate(cfg.get("fps", 25))))
 
 
 def screen_time(shot, source_time, fps, is_end=False):
@@ -87,16 +93,20 @@ def screen_time(shot, source_time, fps, is_end=False):
 def caption_events(shot, shot_start, fps):
     """The shot's captions clipped to the cut, with start/end in seconds on the timeline."""
     events = []
+    shot_seconds = shot_screen_frames(shot, fps) / fps
     for caption in shot.get("captions", []):
         first = max(caption["in"], shot["in"])
         last = min(caption["out"], shot["out"])
+        end = min(screen_time(shot, last, fps, is_end=True), shot_seconds)
+        if caption["out"] >= shot["out"]:           # the cut is rounded to whole frames, so end with it
+            end = shot_seconds
         event = {
             "kind": caption["kind"],
             "text": caption["text"],
             "pos": caption.get("pos"),
             "sub": caption.get("sub", ""),
             "start": shot_start + screen_time(shot, first, fps),
-            "end": shot_start + screen_time(shot, last, fps, is_end=True),
+            "end": shot_start + end,
         }
         events.append(event)
     return events
@@ -306,11 +316,16 @@ def title_lines(event, design, canvas, fonts):
     return lines
 
 
-def build_ass(events, design, canvas, fonts):
+def build_ass(events, design, canvas, fonts, fps):
     """(ASS document, warnings) for events on one timeline.
 
     Besides the caption kinds: "day" (day-card text), "title" (lettered title), "end" (end card).
+    ASS times are whole centiseconds, so a text ending on a cut could still show on the next shot's
+    first frame. Every time is therefore moved half a frame early, between two frames.
     """
+    half_frame = 0.5 / fps
+    events = [dict(event, start=max(0.0, event["start"] - half_frame), end=event["end"] - half_frame)
+              for event in events]
     width, height = canvas
     look = design.d
     speech = CaptionFont(fonts["speech"], design.px("speech_size"))
@@ -433,6 +448,15 @@ def run_selftest():
     beat = {"day_card": {"title": "Day 2"}}
     assert day_card_frames(beat, {"fps": 25, "day_card_hold": 2.0}) == 50
     assert day_card_frames({}, {}) == 0
+
+    film_rate = frame_rate("24000/1001")
+    assert day_card_frames(beat, {"fps": "24000/1001", "day_card_hold": 2.0}) == 48
+    for hundredths in range(100, 400):              # no text on the first frame of the next shot
+        shot = {"in": 0.0, "out": hundredths / 100, "captions": [{"kind": "speech", "in": 0, "out": 9, "text": "x"}]}
+        event = caption_events(shot, 7 / film_rate, film_rate)[0]
+        next_shot = (7 + shot_screen_frames(shot, film_rate)) / film_rate
+        shown_until = round((event["end"] - 0.5 / film_rate) * 100) / 100
+        assert next_shot - 1 / film_rate < shown_until < next_shot, shot
 
     beats = [("a", 0.0, 10.0), ("b", 10.0, 30.0), ("c", 30.0, 40.0), ("d", 40.0, 60.0)]
     windows = track_windows([{"track": "x", "to": "a"}, {"track": "y", "from": "b", "to": "b"},

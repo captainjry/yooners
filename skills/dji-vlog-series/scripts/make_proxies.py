@@ -18,6 +18,7 @@ and rotation, and to make the HEVC originals cheap to seek.
 """
 import argparse, json, os, subprocess, time
 from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 from pathlib import Path
 
 AP = argparse.ArgumentParser()
@@ -28,7 +29,7 @@ AP.add_argument("--out", required=True)
 AP.add_argument("--size", default="4k", choices=["4k", "1080p", "custom"])
 AP.add_argument("--width", type=int, default=0)
 AP.add_argument("--height", type=int, default=0)
-AP.add_argument("--fps", type=int, default=25)
+AP.add_argument("--fps", default="25", help="a number or an exact ratio such as 24000/1001; match the camera, or motion stutters")
 AP.add_argument("--gop", type=int, default=0, help="keyframe interval; default 2*fps")
 AP.add_argument("--handle", type=float, default=1.0, help="seconds of padding each side; 9999 keeps whole clips, so a later trim needs no new proxy")
 AP.add_argument("--jobs", type=int, default=3, help="clips encoded at once")
@@ -37,7 +38,7 @@ AP.add_argument("--ffmpeg", default="ffmpeg")
 AP.add_argument("--clip-number-field", type=int, default=2,
                 help="index of the clip number when the filename is split on '_' (DJI_<date>_<NNNN>_D)")
 A = AP.parse_args()
-A.gop = A.gop or 2 * A.fps
+A.gop = A.gop or 2 * round(Fraction(A.fps))
 
 W, H = ({"4k": (3840, 2160), "1080p": (1920, 1080)}.get(A.size) or (A.width, A.height))
 MAXRATE, BUF = ("60M", "120M") if W >= 3000 else ("16M", "32M")
@@ -78,7 +79,7 @@ def cut(job):
     vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
           f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1")
     common = ["-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(SRC / f),
-              "-map", "0:v:0", "-map", "0:a:0", "-vf", vf, "-r", str(A.fps)]
+              "-map", "0:v:0", "-map", "0:a:0", "-vf", vf, "-r", A.fps]
     tail = ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
             "-movflags", "+faststart", str(dst)]
     gpu = ["-c:v", "h264_nvenc", "-preset", "p5", "-g", str(A.gop),
