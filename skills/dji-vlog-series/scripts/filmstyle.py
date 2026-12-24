@@ -1,4 +1,4 @@
-"""Film style: freeze and day-card timing, captions, lettered title, blur, music tracks.
+"""Film style: freeze and day-card timing, captions, lettered title, blur, photo prints, looks, music tracks.
 
   python filmstyle.py --selftest
 
@@ -10,6 +10,8 @@ and the validator place every caption with the same arithmetic. Optional cut-lis
                                               "sub": place only, a smaller second line
         "blur": {"in": 9.5, "out": 11.0, "keys": [{"at": 9.5, "rect": [x, y, w, h]}, ...]}
                                               rect in fractions of the screen, moving between keys
+        "prints": [{"image": "harbour.png", "in": 9.5, "out": 14.0, "pos": [0.82, 0.46]}]
+                                              pos: centre as a fraction of the screen
         "freeze": {"at": 13.2, "hold": 1.0, "bw": true}
         "grade": "<ffmpeg filters>"           "title": true
   beat  "day_card": {"title": "...", "sub": "..."}
@@ -37,6 +39,7 @@ CAPTION_FONTS = {
 THAI = re.compile("[\u0e00-\u0e7f]")
 BLUR_CELLS = 6                    # the short side of a blurred box is averaged down to this many pixels
 LINE_BREAK = re.compile(r"<br\s*/?>|\n")
+LOOK_NAME = re.compile(r"\{(\w+)\}")
 
 
 # --- timing -------------------------------------------------------------------------------
@@ -147,6 +150,49 @@ def blur_box(shot, width, height):
     return box_width, box_height, left_points, top_points
 
 
+def print_errors(shot):
+    """Mistakes in one shot's photo prints, or an empty list."""
+    problems = []
+    for photo in shot.get("prints", []):
+        label = f"print {photo.get('image')!r}"
+        missing = [key for key in ("image", "in", "out", "pos") if key not in photo]
+        if missing:
+            problems.append(f"{label} has no {', '.join(missing)}")
+            continue
+        if len(photo["pos"]) != 2 or not all(0 <= p <= 1 for p in photo["pos"]):
+            problems.append(f"{label} pos must be [x, y], each 0 to 1")
+        if photo["in"] >= photo["out"]:
+            problems.append(f"{label} in {photo['in']} >= out {photo['out']}")
+        elif photo["out"] <= shot["in"] or photo["in"] >= shot["out"]:
+            problems.append(f"{label} {photo['in']}-{photo['out']} is outside the shot, it would never show")
+    return problems
+
+
+def print_windows(shot):
+    """The shot's prints in seconds of the cut. One that outlasts the shot leaves with the cut, unfaded."""
+    windows = []
+    for photo in shot.get("prints", []):
+        window = {
+            "image": photo["image"],
+            "pos": photo["pos"],
+            "appears": max(photo["in"], shot["in"]) - shot["in"],
+            "leaves": None if photo["out"] >= shot["out"] else photo["out"] - shot["in"],
+        }
+        windows.append(window)
+    return windows
+
+
+def resolve_grade(grade, film_grade, looks):
+    """`grade` with {film} and every {name} from the config's `looks` written out."""
+    named = dict(looks, film=film_grade)
+
+    def look(match):
+        if match[1] not in named:
+            raise SystemExit(f"grade {grade!r}: no look named {match[1]!r} in series.json")
+        return named[match[1]]
+    return LOOK_NAME.sub(look, grade)
+
+
 def style_errors(cut):
     """Every mistake in the film-style keys of one cut list, as printable lines."""
     errors = []
@@ -163,6 +209,7 @@ def style_errors(cut):
             if freeze and freeze["hold"] <= 0:
                 errors.append(f"{where}: freeze hold must be above 0")
             errors += [f"{where}: blur {problem}" for problem in blur_errors(shot.get("blur"))]
+            errors += [f"{where}: {problem}" for problem in print_errors(shot)]
             for caption in shot.get("captions", []):
                 label = f"{where}: caption {caption.get('text', '')!r}"
                 if caption.get("kind") not in CAPTION_KINDS:
@@ -444,6 +491,22 @@ def run_selftest():
                                            [{"t": 1.0, "v": 0}, {"t": 2.0, "v": 50.0}]), blur_box(moving, 1000, 500)
     assert blur_errors(moving["blur"]) == []
     assert len(blur_errors({"in": 1, "out": 2, "keys": [{"at": 2, "rect": [0, 0, 9, 9]}, {"at": 1, "rect": [0]}]})) == 3
+
+    good_print = {"image": "a.png", "in": 0.5, "out": 3.0, "pos": [0.8, 0.4]}
+    assert print_errors(dict(plain, prints=[good_print])) == []
+    assert print_windows(dict(plain, prints=[good_print, dict(good_print, **{"in": 2.0, "out": 9.0})])) == [
+        {"image": "a.png", "pos": [0.8, 0.4], "appears": 0.0, "leaves": 2.0},
+        {"image": "a.png", "pos": [0.8, 0.4], "appears": 1.0, "leaves": None}]
+    assert len(print_errors(dict(plain, prints=[
+        {"image": "a.png"}, dict(good_print, pos=[1570, 500]), dict(good_print, out=0.2), dict(good_print, out=0.9)]))) == 4
+
+    assert resolve_grade("{night},{film}", "eq=gamma=1", {"night": "hue=s=0"}) == "hue=s=0,eq=gamma=1"
+    try:
+        resolve_grade("{dusk}", "", {})
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("accepted an unknown look")
 
     beat = {"day_card": {"title": "Day 2"}}
     assert day_card_frames(beat, {"fps": 25, "day_card_hold": 2.0}) == 50

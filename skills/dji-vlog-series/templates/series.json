@@ -1,5 +1,5 @@
 {
-  "_readme": "Config for scripts/build_episodes.py and scripts/build_thumbnails.py. Copy to the project root, fill in, and pass with --config. Relative paths resolve against this file. Text sizes in `design` are canvas pixels tuned for 4K; set text_scale 0.5 for 1080p. `format` is \"film\" (one film per trip, the default choice: exactly one entry in `episodes`, no episode numbers anywhere) or \"series\" (numbered episodes, when the user asks for them: one `episodes` and one `bed` entry each, and text.thumb_eyebrow such as \"<SERIES> · EP.{n} OF {total}\"). `grade`, `bed` lists, `bed_crossfade` and `day_card_hold` are explained in reference/film-style.md; `stamp_hold` 0 turns the beat stamps off when place captions replace them.",
+  "_readme": "Config for scripts/build_episodes.py and scripts/build_thumbnails.py. Copy to the project root, fill in, and pass with --config. Relative paths resolve against this file. Text sizes in `design` are canvas pixels tuned for 4K; set text_scale 0.5 for 1080p. `format` is \"film\" (one film per trip, the default choice: exactly one entry in `episodes`, no episode numbers anywhere) or \"series\" (numbered episodes, when the user asks for them: one `episodes` and one `bed` entry each, and text.thumb_eyebrow such as \"<SERIES> · EP.{n} OF {total}\"). `grade`, `looks`, `look_limits`, `prints`, `bed` lists, `bed_crossfade` and `day_card_hold` are explained in reference/film-style.md; `stamp_hold` 0 turns the beat stamps off when place captions replace them.",
 
   "project": ".",
   "cut_lists": "../<project>-review/clip-review",
@@ -11,12 +11,12 @@
   "slug": "Series-2026",
   "format": "film",
   "lang": "en",
-  "fps": 25,
+  "fps": "24000/1001",
   "canvas": [1920, 1080],
   "handle": 1.0,
 
   "episodes": {
-    "01": {"title": "<film title>", "title_sub": "<small second line, e.g. PLACE IN ENGLISH · DATE>", "batch": "<date label, e.g. 14-15 FEB>"}
+    "01": {"title": "<film title>", "title_sub": "<small second line, e.g. PLACE IN ENGLISH>", "batch": "<date label, e.g. 14-15 FEB>"}
   },
 
   "bed": {"01": [
@@ -32,7 +32,14 @@
   "shot_volume": {"keep": 1.0, "duck": 0.6, "music-only": 0.3},
   "shot_edge_fade": 0.12,
 
-  "grade": "curves=master='0/0.045 0.12/0.14 0.5/0.53 0.8/0.77 1/0.92':blue='0/0 1/0.975',vibrance=intensity=-0.08",
+  "grade": "curves=master='0/0.03 0.15/0.14 0.5/0.465 0.8/0.73 1/0.915',huesaturation=hue=-6:saturation=-0.45:intensity=-0.08:colors=g+c:strength=3,colorbalance=rs=-0.015:bs=0.015:rm=0.02:bm=-0.02:rh=0.025:bh=-0.04",
+  "looks": {
+    "day": "curves=master='0/0.03 0.15/0.13 0.5/0.435 0.8/0.71 1/0.91',huesaturation=hue=-6:saturation=-0.45:intensity=-0.08:colors=g+c:strength=3,colorbalance=rs=-0.015:bs=0.015:rm=0.02:bm=-0.02:rh=0.025:bh=-0.04",
+    "night": "curves=master='0/0.02 0.15/0.15 0.5/0.49 0.8/0.75 1/0.92',huesaturation=hue=-6:saturation=-0.45:intensity=-0.08:colors=g+c:strength=3,colorbalance=rs=-0.015:bs=0.015:rm=0.02:bm=-0.02:rh=0.025:bh=-0.04",
+    "dark": "curves=master='0/0.03 0.1/0.17 0.3/0.38 0.6/0.60 1/0.91',huesaturation=hue=-6:saturation=-0.45:intensity=-0.08:colors=g+c:strength=3,colorbalance=rs=-0.015:bs=0.015:rm=0.02:bm=-0.02:rh=0.025:bh=-0.04"
+  },
+  "look_limits": [["night", 95], ["", 115], ["day", 256]],
+  "prints": "assets/prints",
 
   "title_hold": 4.2,
   "day_card_hold": 1.6,
@@ -48,11 +55,15 @@
       "sans": "assets/fonts/Montserrat[wght].ttf",
       "mono": "assets/fonts/IBMPlexMono-Regular.ttf",
       "sans_weight": 700,
-      "speech": "assets/fonts/IBMPlexSansThai-SemiBold.ttf",
-      "comment": "assets/fonts/Mali-Bold.ttf",
-      "place": "assets/fonts/Prompt-SemiBold.ttf",
-      "title": "assets/fonts/Pattaya-Regular.ttf"
+      "speech": "assets/fonts/NotoSansThai-SemiBold.ttf",
+      "comment": "assets/fonts/NotoSansThai-SemiBold.ttf",
+      "place": "assets/fonts/NotoSansThai-SemiBold.ttf",
+      "title": "assets/fonts/NotoSansThai-Bold.ttf"
     },
+    "speech_size": 96, "speech_bottom": 60, "comment_size": 110,
+    "place_size": 96, "place_sub_size": 48,
+    "day_size": 150, "day_sub_size": 60,
+    "lettering_size": 360, "lettering_sub_size": 64, "lettering_tilt": 0,
     "text_scale": 1.0
   },
 
@@ -61,7 +72,7 @@
     "first_series_line": "<SERIES LONG FORM> · <MONTH YEAR>",
     "end_sub": "{batch} · <SERIES> <YEAR>",
     "end_last": "<the closing line of the series>",
-    "end_last_sub": "<SERIES> · <MONTH YEAR> · THE END",
+    "end_last_sub": "<PLACE IN ENGLISH, or for a series: SERIES · MONTH YEAR · THE END>",
     "credit": "MUSIC · <ARTIST> (<SOURCE>) · <LICENCE><br>MUSIC · <ARTIST> (<SOURCE>) · <LICENCE>"
   },
 

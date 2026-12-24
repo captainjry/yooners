@@ -23,8 +23,8 @@ points the automation lane used - title level over the opening, each shot's bed 
 BED_RAMP ramps, 0 by the end of the end card - and mixed with the shot audio in one amix. A `bed`
 that is a list plays several tracks under that one envelope, each with its own fades on top.
 
-Film style (all optional, see filmstyle.py): a colour grade, burned-in captions, freeze frames, day
-cards, and a title over a later shot than the first.
+Film style (all optional, see filmstyle.py): a colour grade, burned-in captions, photo prints, freeze
+frames, day cards, and a title over a later shot than the first.
 """
 import argparse, ctypes, hashlib, json, os, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
@@ -33,8 +33,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from textlayers import Design, render_title, render_stamp, render_end, render_day_card
 from filmstyle import (BLUR_CELLS, THAI, blur_box, build_ass, caption_events, caption_fonts,
-                       day_card_frames, filter_path, frame_rate, freeze_frames, shot_cut_frames, shot_screen_frames,
-                       style_errors, track_windows)
+                       day_card_frames, filter_path, frame_rate, freeze_frames, print_windows, resolve_grade,
+                       shot_cut_frames, shot_screen_frames, style_errors, track_windows)
 
 AP = argparse.ArgumentParser()
 AP.add_argument("--config", required=True, help="series.json (see templates/series.json)")
@@ -84,7 +84,9 @@ BED_EXT = CFG.get("bed_ext", ".m4a")
 BED_TITLE = CFG.get("bed_title_level", 0.45)
 BED_RAMP = CFG.get("bed_ramp", 0.6)
 BED_CROSSFADE = CFG.get("bed_crossfade", 3.0)
-GRADE = CFG.get("grade", "")
+LOOKS = CFG.get("looks", {})
+GRADE = resolve_grade(CFG.get("grade", ""), "", LOOKS)
+PRINTS = path("prints") if CFG.get("prints") else PROJ / "assets" / "prints"
 FADE = CFG.get("shot_edge_fade", 0.12)
 TITLE_HOLD = CFG.get("title_hold", 4.2)
 LABEL_HOLD = CFG.get("stamp_hold", 3.2)
@@ -276,7 +278,8 @@ def plan(ep, lo=None, hi=None):
                 shots.append({
                     "src": str(PROXIES / f"{stem}.mp4"), "ss": ss, "dur": dur, "nf": nf, "start": start,
                     "gain": s.get("gain", VOL.get(mode, 1.0)), "fade": min(FADE, dur / 3), "mode": mode,
-                    "grade": s.get("grade", GRADE).replace("{film}", GRADE),
+                    "grade": resolve_grade(s.get("grade", GRADE), GRADE, LOOKS),
+                    "prints": print_windows(s),
                     "source": s,
                     "freeze": freeze_frames(s, FPS), "bw": bw, "sounds": shot_sounds(s, ss, FPS),
                 })
@@ -405,6 +408,30 @@ def frozen(shot):
     return hold + grey
 
 
+def printed(shot, i, first_input, width, height):
+    """(input args, filters) that lay the shot's photo prints on it: each drops in from above and fades out.
+
+    The PNGs are drawn for a 4K canvas; text_scale brings them to the canvas like every other size.
+    """
+    ins, chain = [], ""
+    scale = DESIGN.scale * width / CANVAS_W
+    drop = height * 70 / 1080
+    for k, photo in enumerate(shot["prints"]):
+        image = PRINTS / photo["image"]
+        if not image.exists():
+            sys.exit(f"print missing: {image}  (scripts/draw_prints.py draws it)")
+        ins += ["-i", str(image)]
+        appears, leaves = photo["appears"], photo["leaves"]
+        fade_out = "" if leaves is None else f",fade=t=out:st={f6(max(appears, leaves - 0.3))}:d=0.3:alpha=1"
+        left = f"{photo['pos'][0] * width:.0f}-w/2"
+        top = f"{photo['pos'][1] * height:.0f}-h/2-{drop:.1f}*pow(1-clip((t-{f6(appears)})/0.4,0,1),3)"
+        chain += (f"[u{i}_{k}];[{first_input + k}:v]format=rgba,scale=iw*{scale:.4f}:-1:flags=lanczos:out_color_matrix=bt709:out_range=tv,"
+                  f"format=yuva420p,loop=loop={shot['nf'] + round(FPS)}:size=1:start=0,settb=1/({RATE}),setpts=N,"
+                  f"fade=t=in:st={f6(appears)}:d=0.25:alpha=1{fade_out}[w{i}_{k}];"
+                  f"[u{i}_{k}][w{i}_{k}]overlay=eof_action=pass:eval=frame:x='{left}':y='{top}',format=yuv420p")
+    return ins, chain
+
+
 def stamp_label(value):
     """(place, second line) of a stamps.json entry: a name, or {"text": ..., "sub": ...}."""
     if isinstance(value, dict):
@@ -508,8 +535,11 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
             fl.append(f"[{n}:v]setpts=PTS-STARTPTS,fps={RATE},select='lt(n\\,{s['nf']})',"
                       f"{gpu_scale(ow, oh)}{geo},format=yuv420p,"
                       f"{blurred(s['source'], i, ow, oh)}{graded(s['grade'])}"
-                      f"setpts=PTS-STARTPTS{frozen(s)}[v{i}];")
+                      f"setpts=PTS-STARTPTS")
             n += 1
+            print_ins, print_chain = printed(s, i, n, ow, oh)
+            ins += print_ins; n += len(s["prints"])
+            fl[-1] += f"{print_chain}{frozen(s)}[v{i}];"
         if mode == "video":
             continue
         for k, sound in enumerate(s["sounds"]):

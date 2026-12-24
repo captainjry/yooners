@@ -8,7 +8,8 @@ keyframe every second) with _ranges.json, a two-beat cut list in <dir>/clip-revi
 in/out points are deliberately off the frame grid, stamps.json, frame-index.json, a looping bed,
 and series.json for a 1080p canvas. --film adds every film-style feature: a grade and an override,
 the three caption kinds, a lettered title over the second shot and an end card in Thai, two music
-tracks, a day card, a moving blur and a black-and-white freeze; it needs the Thai fonts from fetch_fonts.py. Nothing here touches a real project: it exists so the episode
+tracks, a day card, a moving blur, two photo prints, a named look and a black-and-white freeze; it
+needs the Thai fonts from fetch_fonts.py, and draws its prints with draw_prints.py. Nothing here touches a real project: it exists so the episode
 renderer can be proved on any machine, and so a change to the graph can be checked in a minute.
 """
 import argparse, json, subprocess, sys
@@ -111,6 +112,9 @@ if A.film:
                                                           {"at": 5.0, "rect": [0.7, 0.5, 0.12, 0.3]}]}
     preview[2]["grade"] = "{film},curves=master='0/0 0.5/0.35 1/1'"
     cut["beats"][1]["day_card"] = {"title": "วันที่ 2", "sub": "ที่นี่ น้ำ ผู้ใหญ่ · 7 SEP"}
+    scene[0]["grade"] = "{night}"
+    scene[0]["prints"] = [{"image": "fixture-1.png", "in": 1.0, "out": 5.0, "pos": [0.82, 0.30]},
+                          {"image": "fixture-2.png", "in": 2.0, "out": 9.0, "pos": [0.80, 0.75]}]
     scene[0]["captions"] = [{"kind": "place", "in": 0.4, "out": 3.4, "text": "หมู่บ้านที่นี่", "sub": "VILLAGE"}]
     scene[1]["grade"] = ""
     scene[2]["freeze"] = {"at": 5.0, "hold": 1.2, "bw": True}
@@ -157,6 +161,8 @@ if A.film:
     CONFIG["bed_crossfade"] = 3.0
     CONFIG["grade"] = ("curves=master='0/0.045 0.12/0.14 0.5/0.53 0.8/0.77 1/0.92':blue='0/0 1/0.975',"
                        "vibrance=intensity=-0.08")
+    CONFIG["looks"] = {"night": "curves=master='0/0.02 0.5/0.55 1/0.92'"}
+    CONFIG["prints"] = "prints"
     CONFIG["stamp_hold"] = 0
     CONFIG["episodes"]["01"] = {"title": "น้ำที่นี่", "title_sub": "A FIXTURE FILM", "batch": "6 SEP"}
     CONFIG["text"]["end_last"] = "แล้วเจอกันที่นี่"
@@ -166,6 +172,16 @@ if A.film:
     CONFIG["design"]["fonts"]["title"] = str(fonts / "Pattaya-Regular.ttf").replace("\\", "/")
     CONFIG["design"]["fonts"]["place"] = str(fonts / "Prompt-SemiBold.ttf").replace("\\", "/")
 json.dump(CONFIG, open(OUT / "series.json", "w"), indent=1)
+
+if A.film:
+    photos = OUT / "photos"
+    photos.mkdir(exist_ok=True)
+    spec = [{"name": "fixture-1", "photo": "photo.png", "width": 860, "label": "ผู้ใหญ่ที่นี่", "tilt": -4, "frame": "paper"},
+            {"name": "fixture-2", "photo": "photo.png", "width": 700, "label": "น้ำ", "tilt": 4, "frame": "accent", "rows": [0.1, 0.8]}]
+    json.dump(spec, open(OUT / "prints.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    run(["ffmpeg", "-hide_banner", "-y", "-f", "lavfi", "-i", "testsrc2=size=1600x1200", "-frames:v", "1", str(photos / "photo.png")])
+    run([sys.executable, str(Path(__file__).resolve().parent / "draw_prints.py"), "--config", str(OUT / "series.json"),
+         "--photos", str(photos), "--spec", str(OUT / "prints.json")])
 
 print(f"fixture in {OUT}: {len(CLIPS)} clips, cut list {cut['episode_seconds']}s over "
       f"{len(cut['beats'])} beats\nnext: python build_episodes.py --config {OUT / 'series.json'} --draft")
