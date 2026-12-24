@@ -28,7 +28,9 @@ Each row is a decision, what it needs first, and where the answer lives.
 | **Format**: a series of episodes, or one film | one film per trip, whatever its length; episodes only when the user asks for them | `series.json` `format` |
 | Name, slug, and the calendar day each prefix maps to | the camera clock, stated as a guess | `series.json` `slug`, `text` |
 | Who watches it, and where it is published | — | `BRIEF.md` Intent |
-| Delivery geometry and frame rate | the majority of the source files | `series.json` `canvas`, `fps` |
+| Colour profile the camera recorded in: normal or log | how a frame looks: normal has full contrast, log is flat and grey. For the next trip recommend log (DJI D-Log M), which leaves more room to grade | `BRIEF.md` Assets, `series.json` `grade` |
+| Phone photos and clips to add, and where they are | — | `BRIEF.md` Assets |
+| Delivery geometry and frame rate | the majority of the source files, exact rate included | `series.json` `canvas`, `fps` |
 | Where `<media>` lives | free space against the estimated proxy and final sizes | `series.json` paths |
 
 ### Round 2 — once format is settled
@@ -38,7 +40,7 @@ Each row is a decision, what it needs first, and where the answer lives.
 | Series: the episode split and a runtime per episode | one episode per meaningful day, travel folded into the first and last; runtime from that day's raw seconds | `series.json` `episodes` |
 | Film: the target runtime and what a chapter is (a day, or a place) | raw seconds overall; days when the trip moves daily, places when it stays put | `BRIEF.md`, storyboard plan |
 | Film: burned-in captions, and in which language | yes, in the language they speak; they check the wording | `BRIEF.md` Customizations |
-| The look: keep the default design and the softer film grade, or their own | default | `series.json` `design`, `grade` |
+| The look: keep the default design and film grade, or their own | default; colour is picked from real frames at step 7 | `series.json` `design`, `grade` |
 | Music: the mood, and whether they pick per episode or once | per episode for a series; two or more tracks for a film, changing with the mood | `BRIEF.md` Customizations |
 | A teaser reel at the end, or none | yes | `BRIEF.md` |
 | Anyone or anything that must stay off screen | — | `BRIEF.md` Notes |
@@ -58,6 +60,18 @@ Each row is a decision, what it needs first, and where the answer lives.
 | Caption language, and a translated track or none | the language the transcripts report | `series.json` `lang` |
 | The `subtitles` block: speech script, scripts that never occur, known mis-hearings | the transcripts' languages and their recurring errors | `series.json` `subtitles` |
 | Original audio throughout, or music-led stretches | speech seconds per day | `BRIEF.md` Customizations |
+
+## Phone photos
+
+They are often the user's only copy, and the folder mixes trip pictures with private ones.
+
+- Read the originals folder, never write in it. Copy what you need to `<media>/phone` and work there.
+- Give every command an explicit output file outside that folder. Tools such as ImageMagick's
+  `montage` treat the **last** argument as the output: files appended by `xargs` once
+  overwrote four originals with contact sheets.
+- Check photos for the same private details as clips. Leave out bath, bed and similar pictures of a person
+  without being told to, and ask before using any photo that shows more than the film does.
+- Show the user which photos you picked, and where each goes, before drawing them.
 
 ## Done when
 

@@ -22,6 +22,9 @@ render.
 A freeze anywhere but the end card, or a black run, is a bad source range rather than an encode
 fault: find the shot in the cut list, fix it there, re-render.
 
+For a film, also run `scripts/check_draft.py` on the final and open its sheets (`reference/review.md`). The
+draft passed them, but the final is another render, and it is the file people see.
+
 ## Look at the contact sheet
 
 ```
@@ -44,6 +47,12 @@ Normalize as a separate pass:
 Two-pass linear `loudnorm` with the measured values from pass 1, `-c:v copy` so the picture is
 untouched and the pass takes minutes rather than an hour. The script moves the original to
 `qc/<name>.pre-loudnorm.mp4` and keeps it.
+
+A film with long quiet scenes may not reach the target this way without its peaks passing the limit.
+Raise it by a fixed gain into a limiter instead, picture copied, and measure again:
+`-c:v copy -af "volume=5.5dB,aresample=192000,alimiter=limit=0.80:attack=5:release=80:level=false,aresample=48000"`.
+YouTube turns loud videos down and leaves quiet ones quiet, so −20 LUFS plays softer than most; it is
+kept for the room it leaves between a quiet view and a laugh.
 
 **Normalize before upload.** Re-normalizing an episode already on YouTube means re-uploading it,
 which loses the video's URL, views and comments.

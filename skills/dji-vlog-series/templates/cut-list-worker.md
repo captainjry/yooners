@@ -1,7 +1,7 @@
 # Cut-list worker brief
 
 Dispatch one subagent per episode (per chapter of a film) with this brief plus that unit's
-approved storyboard cards.
+approved storyboard cards. Without subagents, work through the units one after the other with it.
 
 ---
 
@@ -54,7 +54,9 @@ Write `clip-review/eNN.json` with this shape:
   transcript reveals.
 - Faces and real exchanges first; scenery as short connective texture (2 to 5 s). Keep food inserts
   and panoramas from outweighing people.
-- Shot lengths: most 2 to 8 s; a kept conversation may run 10 to 25 s if intelligible.
+- Shot lengths: most 2 to 8 s; a kept conversation may run 10 to 25 s if intelligible. For a film, the
+  defaults at the top of `reference/film-style.md` win: a view is held until it has been seen, and no
+  view is shown twice.
 - Sum to the episode's target runtime within about 10 percent. Where usable footage falls short,
   come in under and say so in `flags`, rather than padding.
 - Claim laughter, a fall, singing, a toast or a farewell only where the transcript or the visual

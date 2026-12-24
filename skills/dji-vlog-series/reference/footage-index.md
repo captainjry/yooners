@@ -52,7 +52,8 @@ Then write `complete-visual-index.json` yourself from what you saw:
 
 `privacy` names anything in frame that must not be published or must be trimmed around: a Wi-Fi
 password card, a licence plate, a boarding pass, a form being filled in. The cut-list workers and
-the crop step read it; such a card is easy to miss.
+the crop step read it. Note it on every clip of that scene, not only the close-up: the card on one
+table stands in the background of the next clip.
 
 `coverage` states the sampling honestly — three frames per clip is coverage, not viewing. Keep
 that caveat alive: shots chosen from stills get re-checked in motion at step 5 via the transcript.
@@ -60,6 +61,10 @@ that caveat alive: shots chosen from stills get re-checked in motion at step 5 v
 needs a transcript reason to be used at all.
 
 ## 3. Transcription
+
+If you can hear audio, also listen to the clips and note laughs, tone and unwanted noises with their
+times: a transcript holds none of them. If you cannot, the user is the only one who can judge sound; see
+`reference/review.md`.
 
 `python scripts/transcribe_all.py --source <source> --out <review>/transcripts`
 

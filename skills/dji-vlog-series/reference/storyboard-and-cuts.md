@@ -50,7 +50,7 @@ The gate is editorial approval of the strip. Steps 5–8 build exactly this stri
 
 ## 5. Cut lists
 
-One subagent per episode, dispatched in parallel, each with `templates/cut-list-worker.md` plus
+One subagent per episode, dispatched in parallel (one after the other without subagents), each with `templates/cut-list-worker.md` plus
 its episode's cards. For a film, dispatch one worker per chapter with that chapter's cards; each
 returns its `beats`, `human_audio_moments`, `captions_candidates` and `flags`, and you join them
 in strip order into the one `e01.json`, summing `episode_seconds`, before the check below. A capable mid-tier model does this well; the judgement is bounded by the
@@ -80,7 +80,7 @@ in one place.
 (`keep 1.0 / duck 0.6 / music-only 0.3`) and the music bed underneath it
 (`keep 0.10 / duck 0.20 / music-only 0.45`).
 
-A film's shots can also carry `captions`, `freeze`, `grade` and `title`, and a beat a `day_card`:
+A film's shots can also carry `captions`, `prints`, `freeze`, `grade` and `title`, and a beat a `day_card`:
 `reference/film-style.md`.
 
 `human_audio_moments[].strength` is the field that pays off twice: it ranks the real reactions

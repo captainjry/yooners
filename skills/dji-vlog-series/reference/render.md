@@ -39,9 +39,20 @@ five times in full. Never replace this with `-t` on the input: that ends the who
 The split exists because ffmpeg reads ahead on every open input — about 0.5 GB per 4K shot — so a
 single graph over a long episode grows past what the machine has.
 
-Measured on real footage with a grade and captions, RTX 3060 and i5-13500: final 4K ≈ 1.1× realtime
-(a 70 s range, two parts at once, about 5.5 GB of memory). NVDEC decodes and NVENC encodes; the grade
-runs on the CPU and is what limits a 4K final.
+## How long it takes
+
+Measured on a 15-minute film with captions and the template's looks, RTX 3060 and i5-13500:
+
+| Run | Time |
+|---|---|
+| 4K final, two parts at once | 1491 s, 0.6× realtime; 7.3 GB of memory, 6.9 GB on the card |
+| 4K final again after a change in one beat | 110 s, the other parts reused |
+| 1080p draft, three parts at once | 455 s; 226 s with a grade of curves alone |
+
+NVDEC decodes and NVENC encodes; the grade runs on the CPU and is the limit. On 100 frames of one 4K clip it took
+8.1 s, of which 2.8 s was only the way to RGB and back, and a baked `lut3d` of the same look took 7.4 s, so
+a LUT is not worth the trouble. A plainer grade is what buys time. Give the user a time from the
+progress lines of the running job, not from this table.
 
 ## Reading the run
 
@@ -75,14 +86,13 @@ python scripts/build_episodes.py --config <dir>/series.json --draft
 ```
 
 It must print PASS. Add `--film` to the first command for a fixture that uses every film-style
-feature; `python scripts/filmstyle.py --selftest` checks caption, freeze and music timing without
-rendering. Run them after changing the graph, or on a new machine before trusting a first
+feature. `filmstyle.py`, `check_draft.py` and `cover_noises.py` each take `--selftest`, which renders nothing. Run them after changing the graph, or on a new machine before trusting a first
 real render.
 
 ## Process hygiene
 
-- **Stop a render by PID, never by image name.** Claude Code runs on node and the machine may hold
-  other ffmpeg work. List the render's own processes by command line, then kill the Python driver
+- **Stop a render by PID, never by image name.** The agent itself may run on node or Python, and the
+  machine may hold other ffmpeg work. List the render's own processes by command line, then kill the Python driver
   and its ffmpeg child:
   `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'build_episodes|ffmpeg' } | Select ProcessId, ParentProcessId, Name, CommandLine`
   then `Stop-Process -Id <pid>`. A part that dies half-written is re-rendered by the next run only

@@ -2,10 +2,10 @@
 
 An agent skill that turns a folder of raw camera clips (DJI, phone, action cam) into one travel film
 per trip, or an episode series when you ask for one, plus a vertical teaser: footage indexing,
-storyboard, cut lists, 4K proxies, rendering with grade, captions and music, QC, loudness normalization and a YouTube upload sheet.
+storyboard, cut lists, 4K proxies, rendering with colour looks, captions, photo prints and music, a shot-by-shot review, QC, loudness normalization and a YouTube upload sheet.
 
 Proven on 168 clips (3.1 h) → ten 4K episodes + a 39 s short, and on 89 clips (29 min) → two 4K
-episodes + a 20 s reel.
+episodes + a 20 s reel, then one 15-minute 4K film.
 
 Everything renders with ffmpeg; the title card, place stamps, end card and thumbnails are PNGs
 drawn with Pillow, and captions are drawn by ffmpeg's libass. No browser, no compositor, no Node.
@@ -17,7 +17,7 @@ storyboard, and locking the cut before the final renders. Uploading stays with y
 
 ```
 SKILL.md       the workflow: 12 steps, each with a completion criterion
-reference/     detail for each stage (intake interview, footage index, storyboard & cuts, build, film style, render, QC, publish)
+reference/     detail for each stage (intake interview, footage index, storyboard & cuts, build, film style, review, render, QC, publish)
 scripts/       the tools (Python and POSIX sh); run any with --help or read its header
 templates/     BRIEF.md, HANDOFF.md, cut-list worker brief, series.json config
 ```
@@ -26,8 +26,8 @@ templates/     BRIEF.md, HANDOFF.md, cut-list worker brief, series.json config
 
 - **ffmpeg / ffprobe** on `PATH` (an NVIDIA GPU with NVENC is used when present; `--cpu` renders
   with libx264 instead)
-- **Python 3.10+** with `Pillow` (text layers and thumbnails), `faster-whisper` (transcription,
-  CUDA GPU recommended), `librosa` and `numpy` (teaser tempo measurement)
+- **Python 3.10+** with `Pillow` (text layers, prints and thumbnails), `numpy` (draft check, covering
+  noises), `faster-whisper` (transcription, CUDA GPU recommended) and `librosa` (teaser tempo measurement)
 - A POSIX shell for the `.sh` scripts (Git Bash works on Windows)
 
 That is the whole toolchain. One optional extra: with
@@ -36,9 +36,10 @@ at its `filmcraft-cli`, you can drag cuts on a timeline (`reference/timeline-rev
 
 ## Self-test
 
-Prove the render toolchain on any machine in under a minute, with no footage:
+Prove the render toolchain on any machine in a minute or two, with no footage:
 
 ```sh
+python scripts/fetch_fonts.py --out /tmp/fixture/fonts
 python scripts/make_fixture.py --out /tmp/fixture --fonts /tmp/fixture/fonts
 python scripts/build_episodes.py --config /tmp/fixture/series.json --draft   # must print PASS
 ```
@@ -75,7 +76,8 @@ assume Claude Code:
 | Part | Claude Code | Elsewhere |
 |---|---|---|
 | Step 5, one subagent per episode | Subagents | Run the worker brief once per episode, sequentially |
-| Step 7, sourcing music via `/media-use` | Media skill | Pick cleared beds yourself and record the credit line |
+| Step 8, a reviewer who has not seen the edit | A subagent | A new session with the draft and `reference/review.md` |
+| Step 7, sourcing music | A media skill, if installed | Pick cleared beds yourself and record the credit line |
 | Step 12, teaser via `/social-reel` | Reel skill | Cut the teaser by hand from the cut lists |
 
 ## Platform notes
