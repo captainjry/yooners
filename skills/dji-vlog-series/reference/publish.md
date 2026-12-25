@@ -47,18 +47,17 @@ on its beat's first frame.
 
 ## At the upload
 
-The user may ask you to fill in the upload page. These are the steps that went wrong or were easy to miss:
+Read this when the user asks you to fill in the upload page. Each step went wrong once or was easy to miss:
 
 1. **Private first.** Wait until processing and the copyright check have both finished, report the
-   result, and make it public only on the user's word. Quality badges that appear early do not mean processing is done.
-2. **Category and video language** come from the channel's last upload, so a gaming channel offers Gaming. Set both.
+   result, and make it public only on the user's word. Quality badges can show before processing is done.
+2. **Category and video language.** Set both. The category arrives filled in and can be wrong for a trip.
 3. **Paid promotion and AI use** are the user's own statements. Explain what each asks and let them answer.
 4. **A second title language** is added on the video's Languages page after the upload.
-5. **Posting time** moves the result by a few percent at most. Name a good slot, and do not hold a finished film for it.
-6. A published video's file cannot be replaced. Have the user listen to the last changed scenes before it goes public.
+5. **Last listen.** Have the user play the scenes changed last, before it goes public: a published video's
+   file cannot be replaced.
 
-**Titles and thumbnails.** Plain titles with the place, the length of the trip and where they stayed. For the thumbnail draw
-two or three finished options from different ideas, with large people and few words. A plain frame with text on it was
-turned down, and so was a brighter version of the chosen one. Judge them at the size of a phone list.
+**Thumbnail.** Offer two or three finished options from different ideas, and look at them at the size they
+have in a phone's list. Taste shows only against a finished picture; a described one gets no useful answer.
 
 Append the teaser's own block at the end of the same file (`social-reel`, `reference/audio-modes.md`).

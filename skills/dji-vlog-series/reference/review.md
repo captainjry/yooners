@@ -70,14 +70,15 @@ the shot past the noise instead.
 
 Give the draft to a reviewer who has not seen the edit: a subagent, or a new session when the harness
 has none. The one who made the cut reads past its faults. Hand over the draft, `BRIEF.md`, the cut
-list with its `why` and `left_out`, the raw clips or the notes on them, and this file. A reviewer who sees only the film
-cannot know whether a weak shot was the best one there was. Say:
+list with its `why` and `left_out`, the raw clips or the notes on them, and this file. A reviewer who
+sees only the film cannot know whether a weak shot was the best one there was. Say:
 
 - report only, change nothing, write only into its own folder;
 - what the user has already decided, so it is not reopened on taste;
 - judge everything: story, pace, picture, text, music and sound. A prompt that stresses one area gets
   a review of that area only;
-- give no scores, and state which parts were looked at closely and which only as thumbnails;
+- give no scores, which look firmer than they are, and state which parts were looked at closely and
+  which only as thumbnails;
 - for each finding the time, the evidence, the exact fix, and how sure it is;
 - say so when nothing needs fixing.
 

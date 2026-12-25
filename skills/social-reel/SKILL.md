@@ -88,11 +88,9 @@ own brief holds the real ones.
   filter script when a render doesn't look right before touching the graph.
 - Stop a render by PID, never by image name — the agent itself runs on node.
 - Names of people stay off screen.
-- A reel for a couple's or a personal account leads with places and keeps people to a few shots, unless
-  they ask for more. Too many faces was the reason one was sent back.
 - Change only what was asked, and say so when a swap also makes the reel longer.
-- With a platform sound, let the strongest picture land on its biggest hit and hold there. The user
-  tests that in the app before the final.
+- With a platform sound, let the strongest picture land on its biggest hit and hold there; the check
+  by ear is in `reference/audio-modes.md`.
 
 ## Self-test
 
