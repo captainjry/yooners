@@ -23,6 +23,7 @@ Every picture cut in the teaser then sits on D(k) snapped to the nearest frame l
 Read-only on the bed.
 """
 import argparse, os, subprocess, sys, tempfile
+from fractions import Fraction
 
 AP = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 AP.add_argument("--audio", required=True, help="music bed (any container ffmpeg reads)")
@@ -32,7 +33,8 @@ AP.add_argument("--beats-per-bar", type=int, default=4)
 AP.add_argument("--bass-hz", type=float, default=180.0, help="downbeat scoring band, 0..bass-hz")
 AP.add_argument("--snap-tolerance", type=float, default=0.05,
                 help="report a round BPM if the fitted tempo is within this many BPM of one")
-AP.add_argument("--fps", type=float, default=25.0, help="frame grid the cuts will be snapped to")
+AP.add_argument("--fps", type=lambda rate: float(Fraction(rate)), default=25.0,
+                help="frame grid the cuts will be snapped to; a number or a ratio such as 24000/1001")
 AP.add_argument("--ffmpeg", default="ffmpeg")
 AP.add_argument("--keep-wav", default="", help="write the decoded WAV here instead of a temp file")
 A = AP.parse_args()

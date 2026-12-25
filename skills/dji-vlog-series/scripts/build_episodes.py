@@ -20,13 +20,21 @@ shorter input and loses frames when gated with enable=.
 
 The looped music bed is shaped by one piecewise-linear `volume` expression (eval=frame) over the
 points the automation lane used - title level over the opening, each shot's bed level with
-BED_RAMP ramps, 0 by the end of the end card - and mixed with the shot audio in one amix.
+BED_RAMP ramps, 0 by the end of the end card - and mixed with the shot audio in one amix. A `bed`
+that is a list plays several tracks under that one envelope, each with its own fades on top.
+
+Film style (all optional, see filmstyle.py): a colour grade, burned-in captions, photo prints, freeze
+frames, day cards, and a title over a later shot than the first.
 """
-import argparse, ctypes, json, os, re, subprocess, sys, time
+import argparse, ctypes, hashlib, json, os, re, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from textlayers import Design, render_title, render_stamp, render_end
+from textlayers import Design, render_title, render_stamp, render_end, render_day_card
+from filmstyle import (BLUR_CELLS, THAI, blur_box, build_ass, caption_events, caption_fonts,
+                       day_card_frames, filter_path, frame_rate, freeze_frames, print_windows, resolve_grade,
+                       shot_cut_frames, shot_screen_frames, style_errors, track_windows)
 
 AP = argparse.ArgumentParser()
 AP.add_argument("--config", required=True, help="series.json (see templates/series.json)")
@@ -35,11 +43,13 @@ AP.add_argument("--draft", action="store_true", help="half-size, fast preset, in
 AP.add_argument("--beats", default="", help="inclusive beat range, e.g. 2-4")
 AP.add_argument("--layers-only", action="store_true", help="write the text PNGs and stop")
 AP.add_argument("--dry-run", action="store_true", help="write the command + filter script only")
-AP.add_argument("--force", action="store_true", help="re-render even if the output exists")
+AP.add_argument("--force", action="store_true", help="rebuild an existing output; unchanged parts of a split render are reused")
 AP.add_argument("--cpu", action="store_true", help="libx264 instead of NVENC")
 AP.add_argument("--split", type=int, default=10, metavar="SHOTS",
                 help="max shots in one ffmpeg run; longer episodes render in beat-range parts "
                      "and are joined (0 = always one pass)")
+AP.add_argument("--jobs", type=int, default=0, metavar="N",
+                help="parts rendered at once (default 3 for a draft, 2 for a final); 1 if memory is short")
 A = AP.parse_args()
 
 CFG = json.load(open(A.config, encoding="utf-8"))
@@ -59,7 +69,8 @@ OUTDIR = path("output")
 DRAFTDIR = path("draft_output") if CFG.get("draft_output") else OUTDIR / "draft"
 LAYERS = path("layers") if CFG.get("layers") else PROJ / "layers"
 
-FPS = CFG.get("fps", 25)
+RATE = str(CFG.get("fps", 25))          # as written, for ffmpeg: "24000/1001" stays exact
+FPS = frame_rate(RATE)
 CANVAS_W, CANVAS_H = CFG.get("canvas", [1920, 1080])
 SLUG = CFG.get("slug", "series")
 FORMAT = CFG.get("format", "series")   # "series" = numbered episodes, "film" = one long film
@@ -72,6 +83,10 @@ BED_DIR = CFG.get("bed_dir", "assets/bgm")
 BED_EXT = CFG.get("bed_ext", ".m4a")
 BED_TITLE = CFG.get("bed_title_level", 0.45)
 BED_RAMP = CFG.get("bed_ramp", 0.6)
+BED_CROSSFADE = CFG.get("bed_crossfade", 3.0)
+LOOKS = CFG.get("looks", {})
+GRADE = resolve_grade(CFG.get("grade", ""), "", LOOKS)
+PRINTS = path("prints") if CFG.get("prints") else PROJ / "assets" / "prints"
 FADE = CFG.get("shot_edge_fade", 0.12)
 TITLE_HOLD = CFG.get("title_hold", 4.2)
 LABEL_HOLD = CFG.get("stamp_hold", 3.2)
@@ -108,9 +123,8 @@ def time_of_day(fname):
             "afternoon" if h < 17 else "evening" if h < 20 else "night")
 
 
-def bed_file(ep):
+def bed_file(stem):
     """<bed_dir>/<stem><bed_ext>, resolved against the config dir then the project dir."""
-    stem = BED.get(ep)
     if not stem:
         return None
     for base in (CFGDIR, PROJ):
@@ -119,6 +133,35 @@ def bed_file(ep):
             return p
     print(f"  ! bed {stem}{BED_EXT} not found under {BED_DIR}; rendering without a bed")
     return None
+
+
+def bed_tracks(ep, beat_spans):
+    """The episode's music as placed tracks: one bed from the start, or the entries of a list."""
+    bed = BED.get(ep)
+    if not isinstance(bed, list):
+        file = bed_file(bed)
+        return [{"file": file, "start": 0.0, "fade_in": None, "fade_out": None}] if file else []
+    tracks = []
+    for window in track_windows(bed, beat_spans, BED_CROSSFADE):
+        file = bed_file(window["track"])
+        if file:
+            tracks.append(dict(window, file=file))
+    return tracks
+
+
+def shot_sounds(shot, proxy_start, fps):
+    """The stretches of clip sound a shot plays; a freeze is silent and splits it in two."""
+    cut_seconds = shot_cut_frames(shot, fps) / fps
+    freeze = freeze_frames(shot, fps)
+    if not freeze:
+        return [{"ss": proxy_start, "at": 0.0, "seconds": cut_seconds}]
+    frozen_frame, held_frames = freeze
+    before = (frozen_frame + 1) / fps
+    sounds = [{"ss": proxy_start, "at": 0.0, "seconds": before}]
+    if cut_seconds > before:
+        sounds.append({"ss": proxy_start + before, "at": before + held_frames / fps,
+                       "seconds": cut_seconds - before})
+    return sounds
 
 
 # proxy offsets: _ranges.json from make_proxies.py, else the same min(in) - handle rule
@@ -190,6 +233,9 @@ def plan(ep, lo=None, hi=None):
     """Everything the graph needs: shots on the frame grid, beat rows, layer texts, bed points."""
     d = json.load(open(CUTS / f"e{ep}.json", encoding="utf-8"))
     beats = d["beats"]; nbeats = len(beats)
+    errors = style_errors(d)
+    if errors:
+        sys.exit(f"e{ep}: the cut list has mistakes\n  - " + "\n  - ".join(errors))
     lo = lo or 1; hi = hi or nbeats
     if not (1 <= lo <= hi <= nbeats):
         sys.exit(f"e{ep}: --beats {lo}-{hi} outside 1-{nbeats}")
@@ -197,41 +243,69 @@ def plan(ep, lo=None, hi=None):
     off_frames = None               # frames before the selected range
     sel_end = 0
     shots, rows, env = [], [], []
-    first_shot_len = None
-    first_stamp = ""
+    segments, events, beat_spans = [], [], []
+    marked = [bi for bi, beat in enumerate(beats, 1) if any(s.get("title") for s in beat["shots"])]
+    title_beat = marked[0] if marked else 1
+    title_at = title_shot_len = None
+    title_stamp = ""
     for bi, beat in enumerate(beats, 1):
         beat_frames = frames
         inrange = lo <= bi <= hi
         if inrange and off_frames is None:
             off_frames = beat_frames
-        for s in beat["shots"]:
+        card_frames = day_card_frames(beat, CFG)
+        if card_frames:
+            env.append((frames / FPS, BED_LEVEL.get("music-only", 0.10)))
+            if inrange:
+                card_start = (frames - off_frames) / FPS
+                segments.append({"day_card": card_frames})
+                events.append({"kind": "day", "text": beat["day_card"]["title"],
+                               "sub": beat["day_card"].get("sub", ""),
+                               "start": card_start, "end": card_start + card_frames / FPS})
+            frames += card_frames
+        for si, s in enumerate(beat["shots"]):
             stem = Path(s["file"]).stem
             dur = round(s["out"] - s["in"], 6)
-            nf = int(round(dur * FPS))
+            nf = shot_cut_frames(s, FPS)
             mode = s.get("audio", "keep")
             env.append((frames / FPS, BED_LEVEL.get(mode, 0.10)))
             if inrange:
-                if first_shot_len is None:
-                    first_shot_len = dur
+                start = (frames - off_frames) / FPS
+                if s.get("title") or (not marked and bi == 1 and si == 0):
+                    title_at, title_shot_len = start, dur
+                ss = max(0.0, round(s["in"] - PROXY_OFFSET.get(stem, 0.0), 6))
+                bw = bool(s.get("freeze", {}).get("bw"))
                 shots.append({
-                    "src": str(PROXIES / f"{stem}.mp4"),
-                    "ss": max(0.0, round(s["in"] - PROXY_OFFSET.get(stem, 0.0), 6)),
-                    "dur": dur, "nf": nf, "start": (frames - off_frames) / FPS,
-                    "gain": VOL.get(mode, 1.0), "fade": min(FADE, dur / 3), "mode": mode,
+                    "src": str(PROXIES / f"{stem}.mp4"), "ss": ss, "dur": dur, "nf": nf, "start": start,
+                    "gain": s.get("gain", VOL.get(mode, 1.0)), "fade": min(FADE, dur / 3), "mode": mode,
+                    "grade": resolve_grade(s.get("grade", GRADE), GRADE, LOOKS),
+                    "prints": print_windows(s),
+                    "source": s,
+                    "freeze": freeze_frames(s, FPS), "bw": bw, "sounds": shot_sounds(s, ss, FPS),
                 })
-            frames += nf
+                segments.append({"shot": len(shots) - 1})
+                events += caption_events(s, start, FPS)
+            frames += shot_screen_frames(s, FPS)
+        beat_spans.append((beat["card"], beat_frames / FPS, frames / FPS))
         if inrange:
             sel_end = frames
-        place = STAMPS.get(beat["card"])
+        place, place_sub = stamp_label(STAMPS.get(beat["card"]))
         tod = time_of_day(beat["shots"][0]["file"])
         text = f"{place} · {tod}" if place else tod.capitalize()
-        if bi == 1:
-            first_stamp = text
+        if bi == title_beat:
+            title_stamp = text
         if inrange:
             rows.append({"beat": bi, "card": beat["card"], "stamp": text,
-                         "start": (beat_frames - off_frames) / FPS, "show": bi > 1})
+                         "start": (beat_frames - off_frames) / FPS,
+                         "stamp_at": (beat_frames + card_frames - off_frames) / FPS,
+                         "show": bi > title_beat and LABEL_HOLD > 0})
+            if rows[-1]["show"] and place and (place_sub or THAI.search(place)):
+                rows[-1]["show"] = False                  # libass draws it, as a place caption
+                stamp_at = rows[-1]["stamp_at"]
+                events.append({"kind": "place", "text": place, "sub": place_sub or tod, "pos": None,
+                               "start": stamp_at, "end": stamp_at + LABEL_HOLD})
     body_end = frames / FPS                                   # whole episode, for the envelope
-    show_title, show_end = lo == 1, hi == nbeats
+    show_end = hi == nbeats
     body_frames = sel_end - off_frames
     total_frames = body_frames + (END_FRAMES if show_end else 0)
 
@@ -248,23 +322,34 @@ def plan(ep, lo=None, hi=None):
 
     bed_from = off_frames / FPS
     total = total_frames / FPS
-    partial = not (show_title and show_end)
+    partial = lo > 1 or not show_end
     meta = EP[ep]
     order = sorted(EP)
     series_line = FIRST_SERIES_LINE if ep == order[0] else SERIES_LINE
     is_last = ep == order[-1]
+    hold = r(min(TITLE_HOLD, max(2.5, (title_shot_len or TITLE_HOLD) - 0.3)))
+    lettered = "title_sub" in meta or bool(THAI.search(meta["title"]))
+    if lettered and title_at is not None:
+        events.append({"kind": "title", "text": meta["title"], "sub": meta.get("title_sub", ""),
+                       "start": title_at, "end": title_at + hold})
+    end_card = {"big": END_LAST if is_last else f"Episode {int(ep):02d}",
+                "small": END_LAST_SUB if is_last else END_SUB_FMT.format(batch=meta.get("batch", ""), ep=int(ep)),
+                "credit": CREDIT}
+    end_by_libass = any(THAI.search(text) for text in end_card.values())
+    if end_by_libass and show_end:
+        events.append({"kind": "end", "text": end_card["big"], "sub": end_card["small"], "credit": CREDIT,
+                       "start": body_frames / FPS, "end": total})
     return {
         "ep": ep, "lo": lo, "hi": hi, "nbeats": nbeats, "shots": shots, "rows": rows,
-        "show_title": show_title, "show_end": show_end,
-        "hold": r(min(TITLE_HOLD, max(2.5, (first_shot_len or TITLE_HOLD) - 0.3))),
+        "segments": segments, "events": events,
+        "title_at": title_at, "show_end": show_end,
+        "hold": hold, "lettered": lettered, "end_by_libass": end_by_libass,
         "body_frames": body_frames, "total_frames": total_frames, "total": total,
-        "bed": bed_file(ep), "bed_from": bed_from,
+        "bed": bed_tracks(ep, beat_spans), "bed_from": bed_from,
         "bed_pts": slice_env(pts, bed_from, bed_from + total) if partial else pts,
         "title": {"eyebrow": series_line, "title": meta["title"],
-                  "sub": TITLE_SUB_FMT.format(ep=int(ep), batch=meta.get("batch", ""), stamp=first_stamp.upper())},
-        "end": {"big": END_LAST if is_last else f"Episode {int(ep):02d}",
-                "small": END_LAST_SUB if is_last else END_SUB_FMT.format(batch=meta.get("batch", ""), ep=int(ep)),
-                "credit": CREDIT},
+                  "sub": TITLE_SUB_FMT.format(ep=int(ep), batch=meta.get("batch", ""), stamp=title_stamp.upper())},
+        "end": end_card,
     }
 
 
@@ -286,11 +371,16 @@ def layers(P):
     d = LAYERS / f"e{ep}"; d.mkdir(parents=True, exist_ok=True)
     canvas = (CANVAS_W, CANVAS_H)
     cut = CUTS / f"e{ep}.json"
-    if not fresh(d / "title.png", cut):
+    if not P["lettered"] and not fresh(d / "title.png", cut):
         render_title(DESIGN, canvas, P["title"]["eyebrow"], P["title"]["title"], P["title"]["sub"]).save(d / "title.png")
     if not fresh(d / "end.png", cut):
-        render_end(DESIGN, canvas, P["end"]["big"], P["end"]["small"], P["end"]["credit"]).save(d / "end.png")
-    for row in plan(ep)["rows"]:
+        end_card = (render_day_card(DESIGN, canvas) if P["end_by_libass"] else
+                    render_end(DESIGN, canvas, P["end"]["big"], P["end"]["small"], P["end"]["credit"]))
+        end_card.save(d / "end.png")
+    whole = plan(ep)
+    if any("day_card" in segment for segment in whole["segments"]) and not fresh(d / "day-card.png", cut):
+        render_day_card(DESIGN, canvas).save(d / "day-card.png")
+    for row in whole["rows"]:
         if not row["show"]:
             continue
         dst = d / f"stamp-{row['beat']}.png"
@@ -301,20 +391,135 @@ def layers(P):
 
 # --- ffmpeg graph -------------------------------------------------------------------------
 
-def graph(P, ldir, ow, oh, mode="both"):
-    """Build (input args, filter script text, [vlabel, alabel]) for one render.
+def graded(grade):
+    """The grade runs in 10-bit RGB (8-bit in a draft, a third faster); the matrix is named both ways, or ffmpeg assumes bt601 and shifts hues."""
+    if not grade:
+        return ""
+    return (f"scale=in_color_matrix=bt709,format={'gbrp' if A.draft else 'gbrp10le'},{grade},"
+            f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,")
+
+
+def frozen(shot):
+    if not shot["freeze"]:
+        return ""
+    frame, held = shot["freeze"]
+    hold = f",loop=loop={held}:size=1:start={frame},settb=1/({RATE}),setpts=N"
+    grey = f",hue=s=0:enable='between(n,{frame + 1},{frame + held})'" if shot["bw"] else ""
+    return hold + grey
+
+
+def printed(shot, i, first_input, width, height):
+    """(input args, filters) that lay the shot's photo prints on it: each drops in from above and fades out.
+
+    The PNGs are drawn for a 4K canvas; text_scale brings them to the canvas like every other size.
+    """
+    ins, chain = [], ""
+    scale = DESIGN.scale * width / CANVAS_W
+    drop = height * 70 / 1080
+    for k, photo in enumerate(shot["prints"]):
+        image = PRINTS / photo["image"]
+        if not image.exists():
+            sys.exit(f"print missing: {image}  (scripts/draw_prints.py draws it)")
+        ins += ["-i", str(image)]
+        appears, leaves = photo["appears"], photo["leaves"]
+        fade_out = "" if leaves is None else f",fade=t=out:st={f6(max(appears, leaves - 0.3))}:d=0.3:alpha=1"
+        left = f"{photo['pos'][0] * width:.0f}-w/2"
+        top = f"{photo['pos'][1] * height:.0f}-h/2-{drop:.1f}*pow(1-clip((t-{f6(appears)})/0.4,0,1),3)"
+        chain += (f"[u{i}_{k}];[{first_input + k}:v]format=rgba,scale=iw*{scale:.4f}:-1:flags=lanczos:out_color_matrix=bt709:out_range=tv,"
+                  f"format=yuva420p,loop=loop={shot['nf'] + round(FPS)}:size=1:start=0,settb=1/({RATE}),setpts=N,"
+                  f"fade=t=in:st={f6(appears)}:d=0.25:alpha=1{fade_out}[w{i}_{k}];"
+                  f"[u{i}_{k}][w{i}_{k}]overlay=eof_action=pass:eval=frame:x='{left}':y='{top}',format=yuv420p")
+    return ins, chain
+
+
+def stamp_label(value):
+    """(place, second line) of a stamps.json entry: a name, or {"text": ..., "sub": ...}."""
+    if isinstance(value, dict):
+        return value["text"], value.get("sub", "")
+    return value, ""
+
+
+def blurred(shot, i, width, height):
+    """Filters that average the shot's private box down to a few pixels and lay it back in place."""
+    if not shot.get("blur"):
+        return ""
+    box_width, box_height, left_points, top_points = blur_box(shot, width, height)
+    seconds = shot["out"] - shot["in"] + 1
+    left = f"2*trunc(({env_expr(slice_env(left_points, 0, seconds))})/2)"
+    top = f"2*trunc(({env_expr(slice_env(top_points, 0, seconds))})/2)"
+    cell = min(box_width, box_height) / BLUR_CELLS
+    small = f"{max(2, round(box_width / cell))}:{max(2, round(box_height / cell))}"
+    frame = 1 / FPS                             # one frame early and late: a private detail must not flash
+    begin = shot["blur"]["in"] - shot["in"] - frame
+    end = shot["blur"]["out"] - shot["in"] + frame
+    return (f"split[p{i}][q{i}];[q{i}]crop={box_width}:{box_height}:x='{left}':y='{top}',"
+            f"scale={small}:flags=area,scale={box_width}:{box_height}:flags=bicubic[r{i}];"
+            f"[p{i}][r{i}]overlay=eval=frame:x='if(between(t,{f6(begin)},{f6(end)}),{left},{width})':y='{top}',"
+            f"format=yuv420p,")
+
+
+def bed_inputs(P, n):
+    """(input args, filter lines, labels) for the music under [bed_from, bed_from + total]."""
+    ins, fl, labels = [], [], []
+    for track in P["bed"]:
+        starts_in = track["start"] - P["bed_from"]
+        fade_in = None if track["fade_in"] is None else track["fade_in"] - P["bed_from"]
+        fade_out = None if track["fade_out"] is None else track["fade_out"] - P["bed_from"]
+        if starts_in >= P["total"] or (fade_out is not None and fade_out + BED_CROSSFADE <= 0):
+            continue
+        label = "bed" if len(P["bed"]) == 1 else f"bed{len(labels)}"
+        ins += ["-stream_loop", "-1", "-ss", f6(max(0.0, -starts_in)), "-i", str(track["file"])]
+        delay = f"adelay={f6(starts_in * 1000)}:all=1," if starts_in > 0 else ""
+        fades = ""
+        if fade_in is not None and fade_in + BED_CROSSFADE > 0:
+            fades += f",afade=t=in:st={f6(max(0.0, fade_in))}:d={f6(BED_CROSSFADE)}:curve=qsin"
+        if fade_out is not None:
+            fades += f",afade=t=out:st={f6(max(0.0, fade_out))}:d={f6(BED_CROSSFADE)}:curve=qsin"
+        fl.append(f"[{n + len(labels)}:a]asetpts=PTS-STARTPTS,aresample=48000,"
+                  f"aformat=sample_fmts=fltp:channel_layouts=stereo,{delay}"
+                  f"volume='{env_expr(P['bed_pts'])}':eval=frame{fades}[{label}];")
+        labels.append(f"[{label}]")
+    return ins, fl, labels
+
+
+def mixdown(P, labels):
+    """The final amix. It takes timestamps from its first input, and a delayed shot has none while it
+    pads, so when a day card opens the range the spine goes first."""
+    if P["shots"][0]["start"] > 0:
+        labels = ["[spine]"] + [label for label in labels if label != "[spine]"]
+    return f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:normalize=0[aout]"
+
+
+# NVDEC decodes to the same pixels as the CPU. A draft is also halved on the GPU, whose scaler differs
+# slightly from swscale; a final never scales there.
+DECODE = [] if A.cpu else ["-threads", "1", "-hwaccel", "cuda"] + (["-hwaccel_output_format", "cuda"] if A.draft else [])
+
+
+def gpu_scale(width, height):
+    if A.cpu or not A.draft:
+        return ""
+    return (f"scale_cuda={width}:{height}:force_original_aspect_ratio=decrease:format=yuv420p,"
+            f"hwdownload,format=yuv420p,")
+
+
+def graph(P, ldir, ow, oh, mode="both", ass_file=None):
+    """Build (input args, picture graph, sound graph, [vlabel, alabel]) for one render.
 
     mode: "both" (picture and sound), "video" (a part of a split render), "audio" (the whole
     episode's sound in one pass, so a split render has no seam in the music).
 
-    No branch of this graph may end before its input does: ffmpeg cuts the whole output at the
+    Picture and sound are always separate graphs, even in one ffmpeg run. Two outputs of one graph
+    share its end: when the sound reaches its last sample first, ffmpeg closes the graph and drops the
+    picture still to come, so a run came out short whenever the sound was mixed ahead of the picture.
+
+    No branch of a graph may end before its input does: ffmpeg cuts the whole output at the
     first filter that reports EOF, so a trim/atrim after the cut silently truncates the episode
     (a 5 min episode came out 6 s long). Every cut is therefore made by dropping, not by ending -
     `select` on the video, a `volume` gate on the audio - and the input runs to its own EOF.
     For the same reason the shot audio is placed with adelay+amix instead of concat, which would
     need every segment to end exactly.
     """
-    ins, fl = [], []
+    ins, fl, sound_fl = [], [], []
     geo = (f"scale={ow}:{oh}:force_original_aspect_ratio=decrease,pad={ow}:{oh}:-1:-1,setsar=1")
     n = 0
     mix = []
@@ -323,52 +528,61 @@ def graph(P, ldir, ow, oh, mode="both"):
         # branches ffmpeg decodes a shot's video as soon as amix asks for its audio, and 55
         # buffered 4K shots is tens of GB. No -t on a shot input either - an input that ends
         # because of -t ends the whole output, so the concat plays its first segment and stops.
-        # The proxies are cut to the shots they serve, so reading each one to EOF is cheap.
-        spec = ["-ss", f6(s["ss"]), "-i", s["src"]]
-        end, fd = s["nf"] / FPS, s["fade"]
+        # run_short() hands ffmpeg copies that really end just after the cut.
         if mode != "audio":
-            ins += spec
-            fl.append(f"[{n}:v]setpts=PTS-STARTPTS,fps={FPS},{geo},format=yuv420p,"
-                      f"select='lt(n\\,{s['nf']})',setpts=PTS-STARTPTS[v{i}];")
+            ins += DECODE + ["-ss", f6(s["ss"]), "-i", s["src"]]
+            # The select sits before the scaling and the grade, so frames past the cut cost nothing there.
+            fl.append(f"[{n}:v]setpts=PTS-STARTPTS,fps={RATE},select='lt(n\\,{s['nf']})',"
+                      f"{gpu_scale(ow, oh)}{geo},format=yuv420p,"
+                      f"{blurred(s['source'], i, ow, oh)}{graded(s['grade'])}"
+                      f"setpts=PTS-STARTPTS")
             n += 1
-        if mode != "video":
-            ins += spec
-            delay = f",adelay={f6(s['start'] * 1000)}:all=1" if s["start"] > 0 else ""
-            fl.append(f"[{n}:a]asetpts=PTS-STARTPTS,aresample=48000,"
-                      f"aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={f6(end)},"
-                      f"volume='{s['gain']}*lt(t\\,{f6(end)})':eval=frame,"
-                      f"afade=t=in:st=0:d={f6(fd)},afade=t=out:st={f6(end - fd)}:d={f6(fd)}"
-                      f"{delay}[a{i}];")
-            mix.append(f"[a{i}]")
+            print_ins, print_chain = printed(s, i, n, ow, oh)
+            ins += print_ins; n += len(s["prints"])
+            fl[-1] += f"{print_chain}{frozen(s)}[v{i}];"
+        if mode == "video":
+            continue
+        for k, sound in enumerate(s["sounds"]):
+            ins += ["-ss", f6(sound["ss"]), "-i", s["src"]]
+            end, at = sound["seconds"], s["start"] + sound["at"]
+            fd = min(s["fade"], end / 3)
+            label = f"a{i}" + ("" if k == 0 else f"_{k}")
+            delay = f",adelay={f6(at * 1000)}:all=1" if at > 0 else ""
+            sound_fl.append(f"[{n}:a]asetpts=PTS-STARTPTS,aresample=48000,"
+                            f"aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={f6(end)},"
+                            f"volume='{s['gain']}*lt(t\\,{f6(end)})':eval=frame,"
+                            f"afade=t=in:st=0:d={f6(fd)},afade=t=out:st={f6(end - fd)}:d={f6(fd)}"
+                            f"{delay}[{label}];")
+            mix.append(f"[{label}]")
             n += 1
-    segs = "".join(f"[v{i}]" for i in range(len(P["shots"])))
-    nseg = len(P["shots"])
     # A still is read once and repeated by the loop filter: -loop 1 -t N ends the input with -t,
     # which loses the frames still in flight, and decoding a 4K PNG per frame is far too slow.
     def still(frames):
-        return f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,settb=1/{FPS}"
-    if mode == "audio":
-        fl.append(f"anullsrc=r=48000:cl=stereo:d={f6(P['total'] + 0.5)},"
-                  f"aformat=sample_fmts=fltp:channel_layouts=stereo[spine];")
+        return f"loop=loop={frames - 1}:size=1:start=0,settb=1/({RATE}),setpts=N"
+    if mode != "video":                 # a silent spine keeps the track as long as the picture
+        sound_fl.append(f"anullsrc=r=48000:cl=stereo:d={f6(P['total'] + 0.5)},"
+                        f"aformat=sample_fmts=fltp:channel_layouts=stereo[spine];")
         mix.append("[spine]")
-        if P["bed"]:
-            ins += ["-stream_loop", "-1", "-ss", f6(P["bed_from"]), "-i", str(P["bed"])]
-            fl.append(f"[{n}:a]asetpts=PTS-STARTPTS,aresample=48000,"
-                      f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
-                      f"volume='{env_expr(P['bed_pts'])}':eval=frame[bed];")
-            mix.append("[bed]")
-        fl.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=longest:normalize=0[aout]")
-        return ins, "\n".join(fl).rstrip(";"), [None, "aout"]
+        bed_ins, bed_fl, bed_labels = bed_inputs(P, n)
+        ins += bed_ins; sound_fl += bed_fl; mix += bed_labels; n += len(bed_labels)
+        sound_fl.append(mixdown(P, mix))
+    sound = "\n".join(sound_fl)
+    if mode == "audio":
+        return ins, "", sound, [None, "aout"]
+    segs, nseg = "", len(P["segments"])
+    for ci, segment in enumerate(P["segments"]):
+        if "shot" in segment:
+            segs += f"[v{segment['shot']}]"
+            continue
+        ins += ["-i", str(ldir / "day-card.png")]
+        fl.append(f"[{n}:v]format=rgb24,{geo},{still(segment['day_card'])},format=yuv420p[vd{ci}];")
+        segs += f"[vd{ci}]"; n += 1
     if P["show_end"]:
         ins += ["-i", str(ldir / "end.png")]
         fl.append(f"[{n}:v]format=rgb24,{geo},{still(END_FRAMES)},"
                   f"format=yuv420p,fade=t=in:d=0.8[ve];")
         segs += "[ve]"; nseg += 1; n += 1
     fl.append(f"{segs}concat=n={nseg}:v=1:a=0[bodyv];")
-    if mode == "both":                  # a silent spine keeps the track as long as the picture
-        fl.append(f"anullsrc=r=48000:cl=stereo:d={f6(P['total'] + 0.5)},"
-                  f"aformat=sample_fmts=fltp:channel_layouts=stereo[spine];")
-        mix.append("[spine]")
 
     # Text layers. Each layer input runs the WHOLE timeline (plus a margin) and carries its fades
     # at absolute times: overlay ends the output at the shorter input, so a layer that stops early
@@ -376,10 +590,11 @@ def graph(P, ldir, ow, oh, mode="both"):
     # the blend is parked off-canvas (x = width) outside its window - overlay's enable= drops
     # frames in this ffmpeg build, moving x does not.
     v = "bodyv"
-    span = P["total_frames"] + FPS
+    span = P["total_frames"] + round(FPS)
     for kind, src, st, hold, fin, fout in (
-            [("title", ldir / "title.png", 0.0, P["hold"], 0.7, 0.6)] if P["show_title"] else []) + [
-            (f"s{row['beat']}", ldir / f"stamp-{row['beat']}.png", row["start"], LABEL_HOLD, 0.5, 0.5)
+            [("title", ldir / "title.png", P["title_at"], P["hold"], 0.7, 0.6)]
+             if P["title_at"] is not None and not P["lettered"] else []) + [
+            (f"s{row['beat']}", ldir / f"stamp-{row['beat']}.png", row["stamp_at"], LABEL_HOLD, 0.5, 0.5)
             for row in P["rows"] if row["show"]]:
         ins += ["-i", str(src)]
         fl.append(f"[{n}:v]format=rgba,scale={ow}:{oh},format=yuva420p,{still(span)},"
@@ -388,26 +603,34 @@ def graph(P, ldir, ow, oh, mode="both"):
         fl.append(f"[{v}][l{kind}]overlay=eof_action=pass:eval=frame:"
                   f"x='if(between(t,{f6(st)},{f6(st + hold)}),0,{ow})'[v{kind}];")
         v = f"v{kind}"; n += 1
+    if ass_file:
+        fl.append(f"[{v}]ass=filename={filter_path(ass_file)}:"
+                  f"fontsdir={filter_path(caption_fonts(CFG, PROJ)["speech"].parent)}[vcap];")
+        v = "vcap"
 
-    if mode == "both" and P["bed"]:
-        ins += ["-stream_loop", "-1", "-ss", f6(P["bed_from"]), "-i", str(P["bed"])]
-        fl.append(f"[{n}:a]asetpts=PTS-STARTPTS,aresample=48000,"
-                  f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
-                  f"volume='{env_expr(P['bed_pts'])}':eval=frame[bed];")
-        mix.append("[bed]"); n += 1
-    if mode == "both":
-        fl.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=longest:normalize=0[aout]")
-    return ins, "\n".join(fl).rstrip(";"), [v, "aout" if mode == "both" else None]
+    return ins, "\n".join(fl).rstrip(";"), sound, [v, "aout" if mode == "both" else None]
 
 
 def command(P, ldir, outfile, fscript, mode="both"):
     ow, oh = (CANVAS_W // 2, CANVAS_H // 2) if A.draft else (CANVAS_W, CANVAS_H)
-    ins, ftext, (v, a) = graph(P, ldir, ow, oh, mode)
-    fscript.write_text(ftext, encoding="utf-8")
+    ass_file = None
+    if P["events"] and mode != "audio":
+        ass_file = Path(str(fscript).replace(".filter.txt", ".ass"))
+        document, warnings = build_ass(P["events"], DESIGN, (CANVAS_W, CANVAS_H), caption_fonts(CFG, PROJ), FPS)
+        ass_file.write_text(document, encoding="utf-8")
+        for warning in warnings:
+            print(f"  ! {warning}")
+    ins, picture, sound, (v, a) = graph(P, ldir, ow, oh, mode, ass_file)
+    fscript.write_text(sound if mode == "audio" else picture, encoding="utf-8")
+    scripts = ["-filter_complex_script", str(fscript)]
+    if mode == "both":
+        sound_script = Path(str(fscript).replace(".filter.txt", ".audio.filter.txt"))
+        sound_script.write_text(sound, encoding="utf-8")
+        scripts += ["-filter_complex_script", str(sound_script)]
     aud = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
     if mode == "audio":
         return (["ffmpeg", "-hide_banner", "-y", "-nostdin"] + ins +
-                ["-filter_complex_script", str(fscript), "-map", "[aout]", "-vn",
+                scripts + ["-map", "[aout]", "-vn",
                  "-t", f6(P["total"])] + aud + ["-progress", "pipe:1", "-nostats", str(outfile)])
     if A.cpu:
         enc = ["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p"]
@@ -417,8 +640,8 @@ def command(P, ldir, outfile, fscript, mode="both"):
                "-maxrate", "80M", "-bufsize", "160M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
     maps = ["-map", f"[{v}]"] + (["-map", f"[{a}]"] + aud if a else ["-an"])
     return (["ffmpeg", "-hide_banner", "-y", "-nostdin"] + ins +
-            ["-filter_complex_script", str(fscript)] + maps +
-            ["-fps_mode", "cfr", "-r", str(FPS), "-frames:v", str(P["total_frames"]),
+            scripts + maps +
+            ["-fps_mode", "cfr", "-r", RATE, "-frames:v", str(P["total_frames"]),
              "-t", f6(P["total"])] + enc +
             ["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(outfile)])
 
@@ -471,6 +694,61 @@ def run(cmd, log, expect_frames):
     return time.time() - t0, peak
 
 
+def seconds_read(P, mode):
+    """Seconds each proxy input is needed for, in the order graph() opens them."""
+    needed = []
+    for shot in P["shots"]:
+        if mode != "audio":
+            needed.append(shot["nf"] / FPS)
+        if mode != "video":
+            needed += [sound["seconds"] for sound in shot["sounds"]]
+    return needed
+
+
+def run_short(cmd, log, P, mode="both"):
+    """run(), reading copies of the proxies that end just after each cut.
+
+    A proxy spans every use of its clip and ffmpeg reads each input to its end, so a clip used in
+    several scenes was decoded in full for each one. Only the tail is dropped, by stream copy: the
+    start and its timestamps stay, so the output is the same to the bit.
+    """
+    needed = seconds_read(P, mode)
+    streams = ["-map", "0:a:0"] if mode == "audio" else ["-map", "0:v:0", "-map", "0:a:0?"]
+    with tempfile.TemporaryDirectory(prefix="cut-", dir=Path(log).parent) as folder:
+        short = list(cmd)
+        starts = [at for at, word in enumerate(cmd) if word == "-ss" and cmd[at + 2] == "-i"][:len(needed)]
+        copies = []
+        for number, (at, seconds) in enumerate(zip(starts, needed)):
+            copy = str(Path(folder) / f"{number}.mp4")
+            copies.append(["ffmpeg", "-v", "error", "-y", "-nostdin", "-t", f6(float(cmd[at + 1]) + seconds + 0.5),
+                           "-i", cmd[at + 3]] + streams + ["-c", "copy", copy])
+            short[at + 3] = copy
+        with ThreadPoolExecutor(4) as pool:
+            for copied in pool.map(lambda c: subprocess.run(c, capture_output=True, text=True), copies):
+                if copied.returncode:
+                    sys.exit(f"could not copy a proxy: {copied.stderr.strip()[-300:]}")
+        return run(short, log, P["total_frames"])
+
+
+def fingerprint(cmd):
+    """Changes whenever the command, its scripts, its captions or any file it reads changes."""
+    digest = hashlib.sha256("\n".join(cmd).encode())
+    for at, word in enumerate(cmd):
+        if word == "-filter_complex_script":
+            script = Path(cmd[at + 1])
+            digest.update(script.read_bytes())
+            ass = Path(str(script).replace(".filter.txt", ".ass"))
+            if ass.exists():
+                digest.update(ass.read_bytes())
+        elif word == "-i":
+            source = Path(cmd[at + 1])
+            if source.suffix == ".png":
+                digest.update(source.read_bytes())
+            else:
+                digest.update(f"{source.stat().st_size} {source.stat().st_mtime_ns}".encode())
+    return digest.hexdigest()
+
+
 def probe(f):
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
                           "-show_entries", "stream=nb_read_packets:format=duration",
@@ -507,30 +785,41 @@ def split_render(P, ep, ldir, outfile, stem):
     pdir = outfile.parent / "parts"; pdir.mkdir(exist_ok=True)
     ranges = parts_of(P, ep, P["lo"], P["hi"], A.split)
     print(f"  split into {len(ranges)} parts: " + ", ".join(f"{a}-{b}" for a, b in ranges))
-    secs = peak = 0.0
-    files, frames = [], 0
+    peak = 0.0
+    files, frames, jobs = [], 0, []
     for a, b in ranges:
         Q = plan(ep, a, b)
         f = pdir / f"{stem.name}-p{a}-{b}.mp4"
         cmd = command(Q, ldir, f, Path(f"{f}.filter.txt"), "video")
         write_cmd(cmd, f)
-        if not A.dry_run and (A.force or not f.exists()):
-            t, pk = run(cmd, Path(f"{f}.log"), Q["total_frames"])
-            if t is None:
-                sys.exit(1)
-            secs += t; peak = max(peak, pk)
+        jobs.append((f, cmd, Q, "video"))
         files.append(f); frames += Q["total_frames"]
     au = pdir / f"{stem.name}-audio.m4a"
     cmd = command(P, ldir, au, Path(f"{au}.filter.txt"), "audio")
     write_cmd(cmd, au)
+    jobs.append((au, cmd, P, "audio"))
     if A.dry_run:
         print(f"  dry run: {pdir}/*.cmd.txt")
         return None, 0.0
-    if A.force or not au.exists():
-        t, pk = run(cmd, Path(f"{au}.log"), P["total_frames"])
-        if t is None:
-            sys.exit(1)
-        secs += t; peak = max(peak, pk)
+
+    def render(job):
+        file, cmd, Q, mode = job
+        key, made_from = Path(f"{file}.key"), fingerprint(cmd)
+        if file.exists() and key.exists() and key.read_text() == made_from:
+            print(f"    {file.name}: unchanged, reused", flush=True)
+            return 0.0, 0.0
+        key.unlink(missing_ok=True)
+        took, rss = run_short(cmd, Path(f"{file}.log"), Q, mode)
+        if took is not None:
+            key.write_text(made_from)
+        return took, rss
+
+    t0 = time.time()
+    with ThreadPoolExecutor(A.jobs or (3 if A.draft else 2)) as pool:
+        results = list(pool.map(render, reversed(jobs)))        # the sound is one long job: start it first
+    if any(took is None for took, _ in results):
+        sys.exit(1)
+    secs, peak = time.time() - t0, max(rss for _, rss in results)
     lst = pdir / f"{stem.name}-parts.txt"
     lst.write_text("".join(f"file '{f.as_posix()}'\n" for f in files), encoding="utf-8")
     join = ["ffmpeg", "-hide_banner", "-y", "-nostdin", "-f", "concat", "-safe", "0", "-i", str(lst),
@@ -578,7 +867,7 @@ def episode(ep):
         if secs is None:
             return
     else:
-        secs, peak = run(cmd, Path(str(stem) + ".log"), P["total_frames"])
+        secs, peak = run_short(cmd, Path(str(stem) + ".log"), P)
     if secs is None:
         sys.exit(1)
     frames, dur = probe(outfile)

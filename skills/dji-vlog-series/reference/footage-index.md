@@ -2,6 +2,19 @@
 
 Everything here is read-only on `<source>`. Outputs land in `<review>`.
 
+## Before a long shoot: work out what it costs
+
+Do this right after the metadata scan and give the user the numbers before starting.
+
+- **Disk.** Add up the originals, the proxies (a little over half the size of the originals), and three times
+  the final, because the render parts and a louder copy are each as large as the film. If the media drive
+  cannot hold that, settle it with the user before copying.
+- **Model usage.** Looking at footage uses up a plan's limit faster than editing does. Process one day,
+  read how much of the limit it took, and multiply. Spread the rest over sessions if it does not fit.
+- **Order.** Go day by day and save the index and notes after each reel or sheet, so a stop costs only time.
+  Then write a one-page summary per day: the storyboard is chosen from those pages, not from
+  hundreds of rows held in memory.
+
 ## 1. Metadata scan
 
 `python scripts/scan_footage.py --source <source> --out <review> --metadata-only`
@@ -52,14 +65,28 @@ Then write `complete-visual-index.json` yourself from what you saw:
 
 `privacy` names anything in frame that must not be published or must be trimmed around: a Wi-Fi
 password card, a licence plate, a boarding pass, a form being filled in. The cut-list workers and
-the crop step read it; such a card is easy to miss.
+the crop step read it. Note it on every clip of that scene, not only the close-up: the card on one
+table stands in the background of the next clip.
 
 `coverage` states the sampling honestly — three frames per clip is coverage, not viewing. Keep
 that caveat alive: shots chosen from stills get re-checked in motion at step 5 via the transcript.
 `priority` drives selection: `anchor` carries a beat, `support` is connective texture, `omit`
 needs a transcript reason to be used at all.
 
+### If you can watch video
+
+Watch every clip, with sound, before the storyboard. Stills miss what motion and voices carry, and the
+funniest moment of a trip can look like nothing in three frames. Make small copies (720p or less, up to
+ten minutes each) with the clip number and its running time burned in, so every note can name both.
+Then write `RAW-NOTES.md`, one entry per clip: what happens, what is said, the best part with seconds,
+problems, and which other clip shows the same view. End it with the moments not to miss. If you can
+only see stills, tell the user, and ask which moments they remember laughing at.
+
 ## 3. Transcription
+
+If you can hear audio, also listen to the clips and note laughs, tone and unwanted noises with their
+times: a transcript holds none of them. If you cannot, the user is the only one who can judge sound; see
+`reference/review.md`.
 
 `python scripts/transcribe_all.py --source <source> --out <review>/transcripts`
 

@@ -1,22 +1,25 @@
 ---
 name: dji-vlog-series
 description: >
-  Turn a folder of raw camera clips (DJI, phone, action cam) into a multi-episode travel-vlog
-  series or one long film, plus its vertical teaser. Use to plan, cut, render, QC, or re-render one:
-  footage indexing, per-episode cut lists, proxies, ffmpeg episode renders with Pillow text
-  layers, contact-sheet and loudness QC, and the YouTube upload sheet.
+  Turn a folder of raw camera clips (DJI, phone, action cam) into one travel film per trip, or a
+  multi-episode vlog series on request, plus its vertical teaser. Use to plan, cut, render, QC, or
+  re-render one: footage indexing, cut lists, proxies, ffmpeg renders with colour looks, burned-in
+  captions (Thai included), phone-photo prints and several music tracks, shot-by-shot review, loudness QC, and the YouTube upload sheet.
 ---
 
 # DJI vlog series
 
-Take a card of raw clips to N finished episodes, or one **film**, and one teaser. A film is a
-series of one: episode `01` holds every beat, and `"format": "film"` in `series.json` takes the
-episode number off the title card, the thumbnail and the file name. Proven on 168 clips (3.1 h) →
-ten 4K episodes + a 39 s short, and on 89 clips (29 min) → two 4K episodes + a 20 s reel.
+Take a card of raw clips to one **film** per trip and one teaser. Split a trip into N episodes only
+when the user asks for episodes. A film is a series of one: episode `01` holds every beat, and
+`"format": "film"` in `series.json` takes the episode number off the title card, the thumbnail and
+the file name. Proven on 168 clips (3.1 h) →
+ten 4K episodes + a 39 s short, and on 89 clips (29 min) → two 4K episodes + a 20 s reel, then one
+15-minute 4K film.
 
-The toolchain is ffmpeg, ffprobe, Python (Pillow, faster-whisper) and a POSIX shell. A diary
-series is straight cuts, a title card, place stamps, an end card and a music bed; every one of
-those is an ffmpeg filter or a PNG drawn by `scripts/textlayers.py`. No browser, no compositor.
+The toolchain is ffmpeg, ffprobe, Python (Pillow, faster-whisper) and a POSIX shell. The picture is
+straight cuts, a title card, place stamps, an end card and music; a film can add colour looks, burned-in
+captions, photo prints, day cards and freeze frames (`reference/film-style.md`). Every one of those is an ffmpeg
+filter, a PNG drawn by `scripts/textlayers.py`, or an ASS caption. No browser, no compositor.
 
 `scripts/` holds the tools; every path is an argument or lives in `series.json`. Copy
 `templates/series.json` into the project root and fill it before step 6.
@@ -27,7 +30,8 @@ finals, `<source>` = the read-only originals.
 
 ## Steps
 
-Work top to bottom. Two human gates (steps 4 and 8) stop the run until the user answers.
+Work top to bottom. Two human gates (steps 4 and 8) stop the run until the user answers. Where a step
+dispatches subagents and you have none, do their work yourself, one unit at a time.
 
 1. **Metadata scan and intake interview.** ffprobe every source file into
    `source-metadata.json`; settle codec, fps, rotation tags, raw seconds per day. Then run the
@@ -42,10 +46,13 @@ Work top to bottom. Two human gates (steps 4 and 8) stop the run until the user 
    and look at every sheet. Write one `complete-visual-index.json` row per clip: scene, human
    content, priority `anchor|support|omit`, and a `privacy` note for anything on screen that must
    not be published (passwords, plates, documents).
+   If you can watch video, watch every clip as well and write `RAW-NOTES.md`. For a long shoot, work out
+   disk and usage first.
    *Done when* the index row count equals the clip count and each sheet has been viewed.
    → `reference/footage-index.md`, `scripts/scan_footage.py`
 
-3. **Transcription.** faster-whisper `large-v3` locally, word timestamps, one JSON per clip.
+3. **Transcription.** faster-whisper `large-v3` locally, word timestamps, one JSON per clip. If you
+   can hear audio, listen to the clips too; if not, tell the user you are working without sound.
    *Done when* `transcripts/_index.json` covers every clip and reports a language per clip.
    → `reference/footage-index.md`, `scripts/transcribe_all.py`
 
@@ -70,20 +77,23 @@ Work top to bottom. Two human gates (steps 4 and 8) stop the run until the user 
    lists every clip the cut lists use.
    → `reference/build.md`, `scripts/make_proxies.py`
 
-7. **Music, stamps, captions, thumbnails.** Fetch the fonts once; source cleared bed candidates
-   per episode and let the user pick; write evidence-backed place **stamps**; build subtitle
+7. **Music, looks, stamps, captions, prints, thumbnails.** Fetch the fonts once; source cleared bed candidates
+   per episode, or per mood of a film, and let the user pick; choose a film's look with them from real
+   frames, then set its captions and photo prints, and get any new look approved on a 30–60 s sample; write evidence-backed place **stamps**; build subtitle
    sidecars; draw thumbnails with the same text renderer as the video.
    *Done when* each episode has a user-chosen bed, every beat has a stamp or a deliberate `null`,
    the `subtitles` block of `series.json` is filled for this series, each episode has an SRT
    and a thumbnail, and the music credit sits on the end card.
-   → `reference/build.md`, `scripts/build_subtitles.py`, `scripts/build_thumbnails.py`
+   → `reference/build.md`, `reference/film-style.md`, `scripts/shot_looks.py`, `scripts/draw_prints.py`,
+   `scripts/build_subtitles.py`, `scripts/build_thumbnails.py`
 
-8. **Draft and lock — gate.** Render every episode as a half-canvas draft (1080p from a 4K
-   series, minutes each) and present
-   the lock checklist: the drafts to watch, the bed per episode, the stamps table, the caption
-   cues to check by ear, the thumbnails.
-   *Done when* the user says locked; from here on only encoding changes.
-   → `reference/build.md`, `scripts/build_episodes.py`
+8. **Draft, review and lock — gate.** Render every episode as a half-canvas draft (1080p from a 4K
+   series, minutes each). Look at every shot, cut and caption of it, then have a reviewer who has not
+   seen the edit go over it. Present the lock checklist: the drafts to watch, what the review
+   found, the bed per episode, the stamps table, what to listen for, the thumbnails.
+   *Done when* every review sheet has been opened, each finding is fixed or put to the user, and the
+   user says locked; from here on only encoding changes.
+   → `reference/review.md`, `reference/build.md`, `scripts/check_draft.py`, `scripts/build_episodes.py`
 
 9. **Render.** One builder run per episode at final settings from the proxies, straight to the
    finals dir; a long episode splits into beat-range parts and rejoins itself. After lock changes,
@@ -98,11 +108,12 @@ Work top to bottom. Two human gates (steps 4 and 8) stop the run until the user 
     → `reference/qc.md`, `scripts/qc_episode.sh`, `scripts/normalize_loudness.sh`
 
 11. **Publish sheet.** Write `YOUTUBE.txt`: title, description with chapter timestamps, tags,
-    music credit, subtitle and thumbnail paths, per episode.
+    music credit, subtitle and thumbnail paths, per episode. When the user asks you to upload, follow
+    its *At the upload* list.
     *Done when* every episode has all three blocks and the chapter times match the rendered file.
     → `reference/publish.md`
 
-12. **Teaser.** Invoke `social-reel` with this project as the footage source (it reads the cut
+12. **Teaser.** Use the `social-reel` skill of this repo with this project as the footage source (it reads the cut
     lists, `human_audio_moments` and the proxies directly) and the audio mode the user wants.
     *Done when* that skill reports the reel rendered and its upload block sits in `YOUTUBE.txt`.
 
@@ -126,9 +137,11 @@ Every other run takes cut changes as timecodes in chat.
   → `templates/BRIEF.md`
 - Hand unfinished renders to the next session through a handoff file.
   → `templates/HANDOFF.md`
-- Optional model routing, when the harness offers a choice: a mid-tier model for procedural steps
-  (scans, proxies, renders, QC), a top-tier model for judgment steps (visual index, storyboard,
-  cut lists), and the orchestrator stays in the main session.
+- Optional routing, when the harness offers a choice of model or thinking level: a middle tier at low
+  effort for procedural steps (scans, proxies, renders, QC), the best one at high effort for
+  judgment (visual index, storyboard, cut lists, the fresh review), and the orchestrator stays in the main session.
+- Say what you could not perceive. Levels are not listening and stills are not watching: report
+  which one a claim rests on, and ask the user for the rest.
 
 ## Known limitations
 
@@ -137,6 +150,9 @@ Every other run takes cut changes as timecodes in chat.
 - Contact-sheet tiles carry no labels: rows map to clips through `sheet-manifest.json`, in order.
 - Subtitle cues split on word timestamps can cut a word in two in scripts without spaces; a
   native speaker checks the SRT at the lock.
+- `scripts/build_thumbnails.py` draws text with Pillow and takes Latin only; for a Thai thumbnail use
+  ImageMagick built with raqm, which shapes it. Thai in the title, stamps, end card,
+  captions and day cards is drawn by libass, which shapes it.
 - Text layers are drawn with FreeType, so a series first designed in CSS keeps its design but not
   a bit-identical raster. Sizes in `series.json` are canvas pixels tuned at 4K; a 1080p series
   sets `text_scale` 0.5.

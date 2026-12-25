@@ -8,6 +8,10 @@ One proxy per source file, spanning `min(in) − handle … max(out) + handle` a
 that file in the series, so a clip two episodes share stays one file. Re-runs skip proxies that
 already cover their range.
 
+- **The camera's own frame rate**, in `--fps` and in `series.json` `fps`, exact ratio included
+  (`24000/1001`, quoted in the JSON). 23.976 clips in a 25 fps film repeat a frame every second, a hitch
+  in every moving shot. Clips shot at 29.97 still drop frames: in a shot without its own sound, slow
+  them to the film's rate instead (`setpts=1.25*PTS`), which shows every frame once.
 - **Final geometry, constant fps, `setsar=1`** — the proxy is already the render canvas, so the
   episode graph only cuts and overlays. Cut proxies at the **final** resolution: a 1080p set
   cannot produce a 4K final, and the re-cut costs an hour.
@@ -27,7 +31,7 @@ every clip the cut lists use.
 ## 7. Fonts, layers, music, stamps, captions, thumbnails
 
 **Fonts.** `python scripts/fetch_fonts.py --out <project>/assets/fonts` once per project: the
-Montserrat variable face and IBM Plex Mono with their OFL licences. `design.fonts.sans` / `.mono`
+Montserrat variable face, IBM Plex Mono and the faces that hold Thai, with their OFL licences. `design.fonts.sans` / `.mono`
 in `series.json` point at the two files; `sans_weight` picks the variable instance.
 
 **Text layers.** `scripts/textlayers.py` draws four kinds with Pillow:
@@ -51,15 +55,15 @@ one sample of each kind, or `python scripts/build_episodes.py --config series.js
 
 **Music.** One bed per episode, chosen by the user from candidates you source. Each series gets
 its own beds: reusing a previous series' tracks reads as the same video and was rejected on sight.
-Procedure: load `/media-use` and `resolve` two or three cleared candidates per slot (CC BY, CC0 or
-a catalogue with a ledger record; the licence must cover every platform the series goes to), frozen
+Procedure: find two or three cleared candidates per slot, with a media-sourcing skill if one is
+installed, otherwise from a library that states its licence (CC BY, CC0 or
+a catalogue with a ledger record; the licence must cover every platform the series goes to), saved
 under `<project>/assets/bgm-candidates/<slot>/` with a `CANDIDATES.md` (title, artist, source,
 licence, exact credit line, duration, why it fits). Give the user the folder path to audition and
 wait for one name per slot. Then `loudnorm I=-20 LUFS` the pick, encode AAC into `assets/bgm/`,
 write `CREDITS.txt` naming every track, and set `bed` and `text.credit` in `series.json`. The
 renderer loops the bed (`-stream_loop -1`), so a track shorter than the episode is fine. A film
-runs long enough for a loop to be heard: join the user's picks, in chapter order, into one bed
-file at least as long as the film.
+runs long enough for a loop to be heard: give it several tracks (`reference/film-style.md`).
 
 Bed level is one piecewise-linear `volume` envelope the renderer draws over the whole episode:
 `bed_title_level` across the opening, then each shot's level by its cut-list `audio` mode
@@ -75,8 +79,8 @@ viewers who were there will catch.
 
 **Captions.** `python scripts/build_subtitles.py --config <project>/series.json --transcripts
 <review>/transcripts --out <project>/renders/subtitles --lang th` remaps source transcripts through
-the cut into SRT sidecars — not burned in, so YouTube can translate them and the picture stays
-clean. Fill the `subtitles` block of `series.json` first: the script the speech is written in,
+the cut into SRT sidecars, which YouTube can translate. For a film with burned-in speech captions
+the SRT is those captions, and the transcripts are not read. Fill the `subtitles` block of `series.json` first: the script the speech is written in,
 the scripts that never occur in this footage, the Latin words that are real, and the series'
 known ASR errors under `fixes`. A bad cue in the SRT is cured there and the SRT regenerated.
 
@@ -90,15 +94,17 @@ Drafts are cheap: `--draft` is a half-canvas fast-preset render into `draft_outp
 (default `<output>/draft`), ~4× realtime, so **every** episode gets one. Locking an unchanged
 episode re-renders it at final settings (step 9); nothing about the draft is reused.
 
-Present one checklist, so one reply settles everything:
+Run the whole of `reference/review.md` on the draft first, the fresh reviewer included, and fix what is
+plainly wrong. Then present one checklist, so one reply settles everything:
 
 1. the drafts to watch (paths, runtimes; loudness is normalized after QC, not now);
 2. the bed per episode, with the candidate folder for audition;
 3. the stamps table — beat, current label, the timestamp the beat starts (from
    `eNN.chapters.json`) — for correction;
-4. the caption cues to check by ear (rough ASR runs, mid-word splits);
-5. the thumbnails;
-6. the teaser draft, if it exists.
+4. what to listen for: the caption cues that are rough, and the three questions in `reference/review.md`
+   when you cannot hear;
+5. what the review found and left for the user, private details first;
+6. the thumbnails, and the teaser draft if it exists.
 
 Apply the answers: SRT and stamp text edits need no re-render — stamps are redrawn from
 `stamps.json` on the next run. A bed or cut change re-renders that episode.

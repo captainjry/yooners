@@ -45,4 +45,19 @@ playlist and the "next video" end screen, and the files are `<Series>.mp4` and `
 Its chapter timestamps do the work the episode list does for a series, so check each one lands
 on its beat's first frame.
 
+## At the upload
+
+Read this when the user asks you to fill in the upload page. Each step went wrong once or was easy to miss:
+
+1. **Private first.** Wait until processing and the copyright check have both finished, report the
+   result, and make it public only on the user's word. Quality badges can show before processing is done.
+2. **Category and video language.** Set both. The category arrives filled in and can be wrong for a trip.
+3. **Paid promotion and AI use** are the user's own statements. Explain what each asks and let them answer.
+4. **A second title language** is added on the video's Languages page after the upload.
+5. **Last listen.** Have the user play the scenes changed last, before it goes public: a published video's
+   file cannot be replaced.
+
+**Thumbnail.** Offer two or three finished options from different ideas, and look at them at the size they
+have in a phone's list. Taste shows only against a finished picture; a described one gets no useful answer.
+
 Append the teaser's own block at the end of the same file (`social-reel`, `reference/audio-modes.md`).

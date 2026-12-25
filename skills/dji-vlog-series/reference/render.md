@@ -12,8 +12,12 @@ Every path comes from `series.json`; the only arguments are the episode number a
 
 - **`--draft`** halves the canvas and drops to a fast preset, into `draft_output`. Use it for the
   lock gate (step 8) and for any graph change you want to see before paying for a final.
-- **`--force`** re-renders over an existing output. Without it an episode whose final exists is
-  skipped, so a relaunch resumes a series where it stopped.
+- **`--force`** rebuilds an existing output. Without it an episode whose final exists is
+  skipped, so a relaunch resumes a series where it stopped. A split render reuses every part whose
+  graph, captions and sources are unchanged, so after a small edit only the touched parts render. To
+  render everything again, delete `<out>/parts/`.
+- **`--jobs N`** sets how many parts render at once: 3 for a draft and 2 for a final by default.
+  Use 1 when graphics or main memory is short.
 - **`--cpu`** swaps NVENC for `libx264` on a machine with no usable GPU. Final NVENC is
   `-preset p6 -tune hq -cq 19`.
 - **`--beats 2-3`** renders one beat range to its own file, for looking at a fix without the
@@ -28,11 +32,27 @@ into `<out>/parts/`, and the sound is mixed in one pass over the whole episode; 
 `ffmpeg -f concat -c copy` with the audio muxed in. Automatic, frame-exact, and the bed has no
 seam because it was never cut. No user action, no separate join command.
 
+Before each part, the proxies are stream-copied up to just past each cut (`cut-*` folders, removed
+afterwards). ffmpeg reads every input to its end, so a clip used in five scenes used to be decoded
+five times in full. Never replace this with `-t` on the input: that ends the whole output early.
+
 The split exists because ffmpeg reads ahead on every open input — about 0.5 GB per 4K shot — so a
 single graph over a long episode grows past what the machine has.
 
-Measured on a synthetic 4K fixture, RTX 3060: final 4K ≈ 1.9× realtime (≈2.7 min for a 5-minute
-episode), peak RSS ≈ 6 GB at the default split; 1080p draft ≈ 4× realtime.
+## How long it takes
+
+Measured on a 15-minute film with captions and the template's looks, RTX 3060 and i5-13500:
+
+| Run | Time |
+|---|---|
+| 4K final, two parts at once | 1491 s, 0.6× realtime; 7.3 GB of memory, 6.9 GB on the card |
+| 4K final again after a change in one beat | 110 s, the other parts reused |
+| 1080p draft, three parts at once | 455 s; 226 s with a grade of curves alone |
+
+NVDEC decodes and NVENC encodes; the grade runs on the CPU and is the limit. On 100 frames of one 4K clip it took
+8.1 s, of which 2.8 s was only the way to RGB and back, and a baked `lut3d` of the same look took 7.4 s, so
+a LUT is not worth the trouble. A plainer grade is what buys time. Give the user a time from the
+progress lines of the running job, not from this table.
 
 ## Reading the run
 
@@ -65,13 +85,14 @@ python scripts/make_fixture.py --out <dir> --fonts <project>/assets/fonts
 python scripts/build_episodes.py --config <dir>/series.json --draft
 ```
 
-It must print PASS. Run it after changing the graph, or on a new machine before trusting a first
+It must print PASS. Add `--film` to the first command for a fixture that uses every film-style
+feature. `filmstyle.py`, `check_draft.py` and `cover_noises.py` each take `--selftest`, which renders nothing. Run them after changing the graph, or on a new machine before trusting a first
 real render.
 
 ## Process hygiene
 
-- **Stop a render by PID, never by image name.** Claude Code runs on node and the machine may hold
-  other ffmpeg work. List the render's own processes by command line, then kill the Python driver
+- **Stop a render by PID, never by image name.** The agent itself may run on node or Python, and the
+  machine may hold other ffmpeg work. List the render's own processes by command line, then kill the Python driver
   and its ffmpeg child:
   `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'build_episodes|ffmpeg' } | Select ProcessId, ParentProcessId, Name, CommandLine`
   then `Stop-Process -Id <pid>`. A part that dies half-written is re-rendered by the next run only
@@ -83,3 +104,6 @@ real render.
 
 In split mode a stamp on a beat shorter than `stamp_hold` is clipped at the part boundary. Either
 give the beat more shots or accept the shorter stamp.
+
+Parts split on beats only: a beat of many quick shots renders in one graph however many it holds.
+Break a 4K beat of more than about 15 shots into two beats.

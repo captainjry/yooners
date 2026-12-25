@@ -24,7 +24,8 @@ above in one line and take the cut change as a timecode.
    - a cut moves outward at most the proxy handle (`handle` in `series.json`, 1 s by default);
    - trim, slip, delete, and reorder inside a beat come back; a razor split, a clip from the bin,
      a speed change, or a shot moved into another beat is a cut-list edit, made in chat;
-   - the timeline shows cuts and clip sound; text layers and the bed appear in the draft.
+   - the timeline shows cuts and clip sound; text layers, captions, freezes, day cards and the
+     bed appear in the draft.
 
 3. **Pull, dry.** `python scripts/review_timeline.py --config <project>/series.json pull NN`
    Show the user every `~` line.

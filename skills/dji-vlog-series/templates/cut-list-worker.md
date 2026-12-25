@@ -1,7 +1,7 @@
 # Cut-list worker brief
 
 Dispatch one subagent per episode (per chapter of a film) with this brief plus that unit's
-approved storyboard cards.
+approved storyboard cards. Without subagents, work through the units one after the other with it.
 
 ---
 
@@ -43,6 +43,7 @@ Write `clip-review/eNN.json` with this shape:
   "episode_seconds": 448,
   "human_audio_moments": [{"file": "...", "at": 33.2, "gist": "...", "strength": "strong|usable|weak"}],
   "captions_candidates": [{"file": "...", "in": 0, "out": 0, "text": "...", "translation": "..."}],
+  "left_out": [{"file": "...", "in": 0, "out": 0, "reason": "a good moment you did not use, and why"}],
   "flags": ["anything the editor must check by watching: possible fall, sideways rotation, dark shot, private info on screen"]
 }
 ```
@@ -54,7 +55,9 @@ Write `clip-review/eNN.json` with this shape:
   transcript reveals.
 - Faces and real exchanges first; scenery as short connective texture (2 to 5 s). Keep food inserts
   and panoramas from outweighing people.
-- Shot lengths: most 2 to 8 s; a kept conversation may run 10 to 25 s if intelligible.
+- Shot lengths: most 2 to 8 s; a kept conversation may run 10 to 25 s if intelligible. For a film, the
+  defaults at the top of `reference/film-style.md` win: a view is held until it has been seen, and no
+  view is shown twice.
 - Sum to the episode's target runtime within about 10 percent. Where usable footage falls short,
   come in under and say so in `flags`, rather than padding.
 - Claim laughter, a fall, singing, a toast or a farewell only where the transcript or the visual
@@ -65,4 +68,8 @@ Write `clip-review/eNN.json` with this shape:
 - Mark each shot `"verified": true` when you looked at a thumbnail or still at that in-point, and
   `false` when the pick rests on index text alone; the editor frame-checks the `false` ones.
 - `"subtitles"` (optional, default `true`): set `false` to suppress subtitle cues for a shot whose transcript is unreliable.
+- For a film with burned-in captions, also give shots `"captions"` as `reference/film-style.md`
+  describes: speech verbatim from the transcript, comments only about something visible or audible.
+- A private detail the shot cannot avoid (a phone screen, a number plate) gets a `"blur"`, described
+  in the same file. Look at every frame it covers.
 - Keep notes short: the JSON plus a five-line summary printed at the end.

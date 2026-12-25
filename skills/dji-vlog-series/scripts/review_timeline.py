@@ -22,6 +22,8 @@ FILMCRAFT_CLI environment variable, then PATH.
 import argparse, json, os, shutil, subprocess, sys
 from pathlib import Path
 
+from filmstyle import frame_rate
+
 # FilmCraft's time base: every time in its commands and its inspect output is in these ticks.
 TICKS_PER_SECOND = 254_016_000_000
 
@@ -212,7 +214,7 @@ if not CFG.get("proxies"):
     sys.exit(f'{A.config} has no "proxies" key: set it to the make_proxies.py --out dir')
 CUTS = (CFGDIR / CFG["cut_lists"]).resolve()
 PROXIES = (CFGDIR / CFG["proxies"]).resolve()
-FPS = CFG.get("fps", 25)
+FPS = frame_rate(CFG.get("fps", 25))
 CANVAS = CFG.get("canvas", [1920, 1080])
 
 CUT_LIST = CUTS / f"e{A.episode}.json"

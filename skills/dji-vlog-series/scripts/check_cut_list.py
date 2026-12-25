@@ -5,10 +5,13 @@
 Checks, in order: the beat cards match the approved storyboard (same ids, same order); every
 shot's file is in frame-index.json; every out-point is inside its clip; in < out; audio mode is
 keep|duck|music-only; beat_seconds equals the sum of its shots (±0.6 s); episode_seconds within
---tolerance (default 10 %) of --target. Exit 1 on any error so a dispatch loop can gate on it.
+--tolerance (default 10 %) of --target; the film-style keys (captions, freeze, day card, title) are
+well formed. Exit 1 on any error so a dispatch loop can gate on it.
 """
 import argparse, json, sys
 from pathlib import Path
+
+from filmstyle import style_errors
 
 AP = argparse.ArgumentParser()
 AP.add_argument("episode", help="episode number, e.g. 01")
@@ -52,6 +55,8 @@ for b in d["beats"]:
     if abs(bs - b["beat_seconds"]) > 0.6:
         errs.append(f"{b['card']}: beat_seconds {b['beat_seconds']} but shots sum to {bs:.1f}")
     total += bs
+
+errs += style_errors(d)
 
 dev = (total - target) / target if target else 0.0
 if target and abs(dev) > A.tolerance:

@@ -14,13 +14,16 @@ render.
 |---|---|---|
 | geometry / duration | `ffprobe -show_entries format=duration:stream=codec_name,width,height` | h264, target size, aac, duration matching the cut list |
 | black frames | `blackdetect=d=0.4:pic_th=0.98` | 0 |
-| frozen picture | `freezedetect=n=0.001:d=2` | one hit only, at the end card |
+| frozen picture | `freezedetect=n=0.001:d=2` | one hit only, at the end card (plus any `freeze` or day card held 2 s or longer) |
 | silence | `silencedetect=n=-50dB:d=3` | none, or the end card only |
 | loudness | `ebur128=peak=true` | I ≈ −20 LUFS, true peak < −1 dBFS |
 | text luminance | `python <social-reel>/scripts/text_luminance.py --video <final> --at <t> --band x0,y0,x1,y1` on one stamped frame | brightest pixel 255 for white type |
 
 A freeze anywhere but the end card, or a black run, is a bad source range rather than an encode
 fault: find the shot in the cut list, fix it there, re-render.
+
+For a film, also run `scripts/check_draft.py` on the final and open its sheets (`reference/review.md`). The
+draft passed them, but the final is another render, and it is the file people see.
 
 ## Look at the contact sheet
 
@@ -44,6 +47,12 @@ Normalize as a separate pass:
 Two-pass linear `loudnorm` with the measured values from pass 1, `-c:v copy` so the picture is
 untouched and the pass takes minutes rather than an hour. The script moves the original to
 `qc/<name>.pre-loudnorm.mp4` and keeps it.
+
+A film with long quiet scenes may not reach the target this way without its peaks passing the limit.
+Raise it by a fixed gain into a limiter instead, picture copied, and measure again:
+`-c:v copy -af "volume=5.5dB,aresample=192000,alimiter=limit=0.80:attack=5:release=80:level=false,aresample=48000"`.
+YouTube turns loud videos down and leaves quiet ones quiet, so −20 LUFS plays softer than most; it is
+kept for the room it leaves between a quiet view and a laugh.
 
 **Normalize before upload.** Re-normalizing an episode already on YouTube means re-uploading it,
 which loses the video's URL, views and comments.

@@ -17,6 +17,8 @@ and rotation, and to make the HEVC originals cheap to seek.
   scale+pad+setsar     -> the proxy is already the render geometry.
 """
 import argparse, json, os, subprocess, time
+from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 from pathlib import Path
 
 AP = argparse.ArgumentParser()
@@ -27,15 +29,16 @@ AP.add_argument("--out", required=True)
 AP.add_argument("--size", default="4k", choices=["4k", "1080p", "custom"])
 AP.add_argument("--width", type=int, default=0)
 AP.add_argument("--height", type=int, default=0)
-AP.add_argument("--fps", type=int, default=25)
+AP.add_argument("--fps", default="25", help="a number or an exact ratio such as 24000/1001; match the camera, or motion stutters")
 AP.add_argument("--gop", type=int, default=0, help="keyframe interval; default 2*fps")
-AP.add_argument("--handle", type=float, default=1.0, help="seconds of padding each side")
+AP.add_argument("--handle", type=float, default=1.0, help="seconds of padding each side; 9999 keeps whole clips, so a later trim needs no new proxy")
+AP.add_argument("--jobs", type=int, default=3, help="clips encoded at once")
 AP.add_argument("--no-autorotate", default="", help="comma-separated clip numbers with a wrong rotation tag")
 AP.add_argument("--ffmpeg", default="ffmpeg")
 AP.add_argument("--clip-number-field", type=int, default=2,
                 help="index of the clip number when the filename is split on '_' (DJI_<date>_<NNNN>_D)")
 A = AP.parse_args()
-A.gop = A.gop or 2 * A.fps
+A.gop = A.gop or 2 * round(Fraction(A.fps))
 
 W, H = ({"4k": (3840, 2160), "1080p": (1920, 1080)}.get(A.size) or (A.width, A.height))
 MAXRATE, BUF = ("60M", "120M") if W >= 3000 else ("16M", "32M")
@@ -56,34 +59,50 @@ ranges = {}
 if (OUT / "_ranges.json").exists():
     ranges = json.load(open(OUT / "_ranges.json", encoding="utf-8"))
 t0 = time.time()
-for i, (f, (lo, hi)) in enumerate(sorted(used.items()), 1):
+todo = []
+for f, (lo, hi) in sorted(used.items()):
     dur = fi[f]["duration"]
     start = max(0.0, lo - A.handle); end = min(dur, hi + A.handle)
-    stem = Path(f).stem; dst = OUT / f"{stem}.mp4"
-    if dst.exists() and stem in ranges and abs(ranges[stem]["offset"] - start) < 0.01 \
+    stem = Path(f).stem
+    if (OUT / f"{stem}.mp4").exists() and stem in ranges and abs(ranges[stem]["offset"] - start) < 0.01 \
        and ranges[stem]["end"] >= end - 0.01:
         continue
+    todo.append((f, start, end))
+
+
+def cut(job):
+    f, start, end = job
+    dst = OUT / f"{Path(f).stem}.mp4"
     parts = f.split("_")
     clipno = parts[A.clip_number_field] if len(parts) > A.clip_number_field else ""
-    args = [A.ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
-    if clipno in NOROT: args += ["-noautorotate", "-display_rotation", "0"]
+    rotate = ["-noautorotate", "-display_rotation", "0"] if clipno in NOROT else []
     vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
           f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1")
     common = ["-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(SRC / f),
-              "-map", "0:v:0", "-map", "0:a:0", "-vf", vf, "-r", str(A.fps)]
+              "-map", "0:v:0", "-map", "0:a:0", "-vf", vf, "-r", A.fps]
     tail = ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
             "-movflags", "+faststart", str(dst)]
     gpu = ["-c:v", "h264_nvenc", "-preset", "p5", "-g", str(A.gop),
            "-rc", "vbr", "-cq", "21", "-b:v", "0", "-maxrate", MAXRATE, "-bufsize", BUF]
     cpu = ["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-g", str(A.gop)]
-    r = subprocess.run(args + common + gpu + tail, capture_output=True, text=True)
-    if r.returncode != 0:                     # a few clips reject the GPU path; fall back
-        r = subprocess.run(args + common + cpu + tail, capture_output=True, text=True)
-        if r.returncode != 0:
-            print("FAILED", f, r.stderr[-400:], flush=True); continue
-    ranges[stem] = {"file": f, "offset": round(start, 3), "end": round(end, 3),
-                    "size": f"{W}x{H}"}
-    json.dump(ranges, open(OUT / "_ranges.json", "w", encoding="utf-8"), indent=1)
-    print(f"[{i}/{len(used)}] {f} {start:.1f}-{end:.1f}s {os.path.getsize(dst)/1e6:.0f}MB "
-          f"elapsed={time.time()-t0:.0f}s", flush=True)
+    ffmpeg = [A.ffmpeg, "-hide_banner", "-loglevel", "error", "-y"] + rotate
+    error = ""
+    for decode, encode in ((["-threads", "1", "-hwaccel", "cuda"], gpu), ([], cpu)):   # a few clips reject the GPU
+        done = subprocess.run(ffmpeg + decode + common + encode + tail, capture_output=True, text=True)
+        if done.returncode == 0:
+            return job, ""
+        error = done.stderr[-400:]
+    return job, error
+
+
+with ThreadPoolExecutor(A.jobs) as pool:
+    for i, ((f, start, end), error) in enumerate(pool.map(cut, todo), 1):
+        if error:
+            print("FAILED", f, error, flush=True); continue
+        stem = Path(f).stem
+        ranges[stem] = {"file": f, "offset": round(start, 3), "end": round(end, 3),
+                        "size": f"{W}x{H}"}
+        json.dump(ranges, open(OUT / "_ranges.json", "w", encoding="utf-8"), indent=1)
+        print(f"[{i}/{len(todo)}] {f} {start:.1f}-{end:.1f}s {os.path.getsize(OUT / f'{stem}.mp4')/1e6:.0f}MB "
+              f"elapsed={time.time()-t0:.0f}s", flush=True)
 print("DONE", len(ranges))

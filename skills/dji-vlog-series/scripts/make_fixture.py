@@ -6,20 +6,25 @@
 Writes <dir>/proxies/*.mp4 (testsrc2 + a sine tone per clip, encoded like a real proxy: 25 fps,
 keyframe every second) with _ranges.json, a two-beat cut list in <dir>/clip-review/e01.json whose
 in/out points are deliberately off the frame grid, stamps.json, frame-index.json, a looping bed,
-and series.json for a 1080p canvas. Nothing here touches a real project: it exists so the episode
+and series.json for a 1080p canvas. --film adds every film-style feature: a grade and an override,
+the three caption kinds, a lettered title over the second shot and an end card in Thai, two music
+tracks, a day card, a moving blur, two photo prints, a named look and a black-and-white freeze; it
+needs the Thai fonts from fetch_fonts.py, and draws its prints with draw_prints.py. Nothing here touches a real project: it exists so the episode
 renderer can be proved on any machine, and so a change to the graph can be checked in a minute.
 """
 import argparse, json, subprocess, sys
+from fractions import Fraction
 from pathlib import Path
 
 AP = argparse.ArgumentParser()
 AP.add_argument("--out", required=True, help="fixture directory (created)")
 AP.add_argument("--fonts", default="", help="directory holding the sans/mono TTFs")
-AP.add_argument("--fps", type=int, default=25)
+AP.add_argument("--fps", default="25", help="a number or a ratio such as 24000/1001")
 AP.add_argument("--size", default="1080p", choices=["1080p", "4k"], help="clip and canvas size")
 AP.add_argument("--beats", type=int, default=2, help="beats in the cut list (3 shots each)")
-AP.add_argument("--film", action="store_true", help='write format "film" (one long film) instead of a series')
+AP.add_argument("--film", action="store_true", help='write format "film" (one long film) with every film-style feature')
 A = AP.parse_args()
+GOP = str(round(Fraction(A.fps)))
 
 OUT = Path(A.out).resolve()
 PROX = OUT / "proxies"
@@ -52,23 +57,26 @@ for stem, secs, hue, hz, _ in CLIPS:
          "-f", "lavfi", "-t", str(secs), "-i", f"testsrc2=size={W}x{H}:rate={A.fps}",
          "-f", "lavfi", "-t", str(secs), "-i", f"sine=frequency={hz}:sample_rate=48000",
          "-vf", f"hue=h={hue},drawbox=0:0:{W}:120:color=black@0.6:t=fill",
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", str(A.fps),
-         "-keyint_min", str(A.fps), "-bf", "0", "-pix_fmt", "yuv420p",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", GOP,
+         "-keyint_min", GOP, "-bf", "0", "-pix_fmt", "yuv420p",
          "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-shortest", str(dst)])
     print("clip", dst.name)
 
-bed = OUT / "bgm" / "fixture-bed.m4a"
-bed.parent.mkdir(exist_ok=True)
-if not bed.exists():
+BEDS = {"fixture-bed": 110, "fixture-bed-2": 1760} if A.film else {"fixture-bed": 110}
+for bed_stem, bed_hz in BEDS.items():
+    bed = OUT / "bgm" / f"{bed_stem}.m4a"
+    bed.parent.mkdir(exist_ok=True)
+    if bed.exists():
+        continue
     run(["ffmpeg", "-hide_banner", "-y", "-f", "lavfi", "-t", "60",
-         "-i", "sine=frequency=110:sample_rate=48000", "-ac", "2", "-c:a", "aac", "-b:a", "128k", str(bed)])
+         "-i", f"sine=frequency={bed_hz}:sample_rate=48000", "-ac", "2", "-c:a", "aac", "-b:a", "128k", str(bed)])
     print("bed", bed.name)
 
 json.dump({stem: {"file": stem + ".MP4", "offset": 0.0, "end": secs,
                   "proxy": f"proxies/{stem}.mp4", "size": f"{W}x{H}"}
            for stem, secs, _, _, _ in CLIPS},
           open(PROX / "_ranges.json", "w"), indent=1)
-json.dump([{"file": stem + ".MP4", "seconds": secs, "fps": A.fps, "size": f"{W}x{H}"}
+json.dump([{"file": stem + ".MP4", "seconds": secs, "duration": secs, "fps": A.fps, "size": f"{W}x{H}"}
            for stem, secs, _, _, _ in CLIPS],
           open(OUT / "frame-index.json", "w"), indent=1)
 
@@ -92,7 +100,28 @@ for b in beats:
     cut["beats"].append({"card": b["card"], "beat_seconds": round(sum(s["out"] - s["in"] for s in shots), 2),
                          "shots": shots})
 cut["episode_seconds"] = round(total, 2)
-json.dump(cut, open(OUT / "clip-review" / "e01.json", "w"), indent=1)
+if A.film:
+    if A.beats < 2:
+        sys.exit("--film needs --beats 2 or more")
+    preview, scene = cut["beats"][0]["shots"], cut["beats"][1]["shots"]
+    preview[0]["captions"] = [
+        {"kind": "comment", "in": 1.5, "out": 5.0, "text": "(กล้วยปิ้งของผู้ใหญ่ อุ๊ย!)", "pos": [0.7, 0.35]},
+        {"kind": "speech", "in": 3.0, "out": 6.0, "text": "ที่นี่น้ำใสมาก<br>กล้วยปิ้งก็อร่อย"}]
+    preview[1]["title"] = True
+    preview[2]["blur"] = {"in": 2.0, "out": 6.0, "keys": [{"at": 2.0, "rect": [0.1, 0.3, 0.12, 0.3]},
+                                                          {"at": 5.0, "rect": [0.7, 0.5, 0.12, 0.3]}]}
+    preview[2]["grade"] = "{film},curves=master='0/0 0.5/0.35 1/1'"
+    cut["beats"][1]["day_card"] = {"title": "วันที่ 2", "sub": "ที่นี่ น้ำ ผู้ใหญ่ · 7 SEP"}
+    scene[0]["grade"] = "{night}"
+    scene[0]["prints"] = [{"image": "fixture-1.png", "in": 1.0, "out": 5.0, "pos": [0.82, 0.30]},
+                          {"image": "fixture-2.png", "in": 2.0, "out": 9.0, "pos": [0.80, 0.75]}]
+    scene[0]["captions"] = [{"kind": "place", "in": 0.4, "out": 3.4, "text": "หมู่บ้านที่นี่", "sub": "VILLAGE"}]
+    scene[1]["grade"] = ""
+    scene[2]["freeze"] = {"at": 5.0, "hold": 1.2, "bw": True}
+    scene[2]["captions"] = [
+        {"kind": "comment", "in": 5.0, "out": 5.0, "text": "(อุ๊ย)", "pos": [0.5, 0.25]},
+        {"kind": "speech", "in": 6.0, "out": 8.0, "text": "น้ำเย็นมาก"}]
+json.dump(cut, open(OUT / "clip-review" / "e01.json", "w", encoding="utf-8"), indent=1, ensure_ascii=False)
 
 stamps = {"_note": "fixture stamps; null = time of day only"}
 for i, b in enumerate(cut["beats"]):
@@ -105,7 +134,7 @@ mono = next(iter(sorted(fonts.glob("*Mono*.ttf")) + sorted(fonts.glob("*.ttf")))
 if not sans or not mono:
     sys.exit(f"no TTFs in {fonts} - pass --fonts <dir with a sans and a mono TTF>")
 
-json.dump({
+CONFIG = {
     "_readme": "Generated by make_fixture.py. python build_episodes.py --config series.json --draft",
     "project": str(OUT).replace("\\", "/"),
     "cut_lists": "clip-review", "stamps": "stamps.json", "frame_index": "frame-index.json",
@@ -124,7 +153,35 @@ json.dump({
              "first_series_line": "A FIXTURE SERIES · SEPTEMBER 2026",
              "end_sub": "{batch} · FIXTURE 2026", "end_last": "The end of the fixture.",
              "end_last_sub": "FIXTURE · THE END", "credit": "MUSIC · A SINE WAVE"},
-}, open(OUT / "series.json", "w"), indent=1)
+}
+if A.film:
+    first_scene, second_scene = cut["beats"][0]["card"], cut["beats"][1]["card"]
+    CONFIG["bed"] = {"01": [{"track": "fixture-bed", "to": first_scene},
+                            {"track": "fixture-bed-2", "from": second_scene}]}
+    CONFIG["bed_crossfade"] = 3.0
+    CONFIG["grade"] = ("curves=master='0/0.045 0.12/0.14 0.5/0.53 0.8/0.77 1/0.92':blue='0/0 1/0.975',"
+                       "vibrance=intensity=-0.08")
+    CONFIG["looks"] = {"night": "curves=master='0/0.02 0.5/0.55 1/0.92'"}
+    CONFIG["prints"] = "prints"
+    CONFIG["stamp_hold"] = 0
+    CONFIG["episodes"]["01"] = {"title": "น้ำที่นี่", "title_sub": "A FIXTURE FILM", "batch": "6 SEP"}
+    CONFIG["text"]["end_last"] = "แล้วเจอกันที่นี่"
+    CONFIG["text"]["credit"] = "MUSIC · A LOW SINE WAVE<br>MUSIC · A HIGH SINE WAVE"
+    CONFIG["design"]["fonts"]["speech"] = str(fonts / "IBMPlexSansThai-SemiBold.ttf").replace("\\", "/")
+    CONFIG["design"]["fonts"]["comment"] = str(fonts / "Mali-Bold.ttf").replace("\\", "/")
+    CONFIG["design"]["fonts"]["title"] = str(fonts / "Pattaya-Regular.ttf").replace("\\", "/")
+    CONFIG["design"]["fonts"]["place"] = str(fonts / "Prompt-SemiBold.ttf").replace("\\", "/")
+json.dump(CONFIG, open(OUT / "series.json", "w"), indent=1)
+
+if A.film:
+    photos = OUT / "photos"
+    photos.mkdir(exist_ok=True)
+    spec = [{"name": "fixture-1", "photo": "photo.png", "width": 860, "label": "ผู้ใหญ่ที่นี่", "tilt": -4, "frame": "paper"},
+            {"name": "fixture-2", "photo": "photo.png", "width": 700, "label": "น้ำ", "tilt": 4, "frame": "accent", "rows": [0.1, 0.8]}]
+    json.dump(spec, open(OUT / "prints.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    run(["ffmpeg", "-hide_banner", "-y", "-f", "lavfi", "-i", "testsrc2=size=1600x1200", "-frames:v", "1", str(photos / "photo.png")])
+    run([sys.executable, str(Path(__file__).resolve().parent / "draw_prints.py"), "--config", str(OUT / "series.json"),
+         "--photos", str(photos), "--spec", str(OUT / "prints.json")])
 
 print(f"fixture in {OUT}: {len(CLIPS)} clips, cut list {cut['episode_seconds']}s over "
       f"{len(cut['beats'])} beats\nnext: python build_episodes.py --config {OUT / 'series.json'} --draft")
