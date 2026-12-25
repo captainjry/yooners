@@ -76,6 +76,10 @@ timing, subtitles take their shot windows, and the teaser lifts in-points from i
 seconds from clip start at 1× in the **original** file — the proxy offset is applied later, once,
 in one place.
 
+`why` holds the reason a shot earned its place. Add a top-level `left_out` list too: good moments
+that were not used, as `{"file", "in", "out", "reason"}`. Without it a reviewer cannot tell a choice from an oversight,
+and the next change to the cut starts the search again.
+
 `audio` is the per-shot mode and drives two gains at step 9: the shot's own volume
 (`keep 1.0 / duck 0.6 / music-only 0.3`) and the music bed underneath it
 (`keep 0.10 / duck 0.20 / music-only 0.45`).

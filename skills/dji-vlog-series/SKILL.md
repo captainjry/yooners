@@ -46,6 +46,8 @@ dispatches subagents and you have none, do their work yourself, one unit at a ti
    and look at every sheet. Write one `complete-visual-index.json` row per clip: scene, human
    content, priority `anchor|support|omit`, and a `privacy` note for anything on screen that must
    not be published (passwords, plates, documents).
+   If you can watch video, watch every clip as well and write `RAW-NOTES.md`. For a long shoot, work out
+   disk and usage first.
    *Done when* the index row count equals the clip count and each sheet has been viewed.
    → `reference/footage-index.md`, `scripts/scan_footage.py`
 
@@ -106,7 +108,8 @@ dispatches subagents and you have none, do their work yourself, one unit at a ti
     → `reference/qc.md`, `scripts/qc_episode.sh`, `scripts/normalize_loudness.sh`
 
 11. **Publish sheet.** Write `YOUTUBE.txt`: title, description with chapter timestamps, tags,
-    music credit, subtitle and thumbnail paths, per episode.
+    music credit, subtitle and thumbnail paths, per episode. When the user asks you to upload, follow
+    its *At the upload* list.
     *Done when* every episode has all three blocks and the chapter times match the rendered file.
     → `reference/publish.md`
 
@@ -147,7 +150,8 @@ Every other run takes cut changes as timecodes in chat.
 - Contact-sheet tiles carry no labels: rows map to clips through `sheet-manifest.json`, in order.
 - Subtitle cues split on word timestamps can cut a word in two in scripts without spaces; a
   native speaker checks the SRT at the lock.
-- Thumbnail text is drawn by Pillow and takes Latin only. Thai in the title, stamps, end card,
+- `scripts/build_thumbnails.py` draws text with Pillow and takes Latin only; for a Thai thumbnail use
+  ImageMagick built with raqm, which shapes it. Thai in the title, stamps, end card,
   captions and day cards is drawn by libass, which shapes it.
 - Text layers are drawn with FreeType, so a series first designed in CSS keeps its design but not
   a bit-identical raster. Sizes in `series.json` are canvas pixels tuned at 4K; a 1080p series

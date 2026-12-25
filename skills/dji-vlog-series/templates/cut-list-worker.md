@@ -43,6 +43,7 @@ Write `clip-review/eNN.json` with this shape:
   "episode_seconds": 448,
   "human_audio_moments": [{"file": "...", "at": 33.2, "gist": "...", "strength": "strong|usable|weak"}],
   "captions_candidates": [{"file": "...", "in": 0, "out": 0, "text": "...", "translation": "..."}],
+  "left_out": [{"file": "...", "in": 0, "out": 0, "reason": "a good moment you did not use, and why"}],
   "flags": ["anything the editor must check by watching: possible fall, sideways rotation, dark shot, private info on screen"]
 }
 ```
