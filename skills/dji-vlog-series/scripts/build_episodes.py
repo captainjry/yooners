@@ -4,7 +4,8 @@
   python build_episodes.py --config series.json 01 --draft      # cheap 1080p proof
   python build_episodes.py --config series.json 01 --beats 2-3  # one beat range
   python build_episodes.py --config series.json --layers-only   # only the text PNGs
-  --dry-run writes eNN.cmd.txt / eNN.filter.txt and stops; --force re-renders; --cpu = libx264.
+  --dry-run writes eNN.cmd.txt / eNN.filter.txt and stops; --force re-renders.
+The video hardware is found by hardware.py; --cpu ignores it and uses libx264.
 Over --split shots (10) the picture is rendered in beat-range parts and joined with -c copy, with
 one pass for the sound: a single 4K graph grows by ~0.5 GB a shot because ffmpeg reads ahead.
 
@@ -31,6 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hardware import ENGINES, graph_option, has_filter, video_engine
 from textlayers import Design, render_title, render_stamp, render_end, render_day_card
 from filmstyle import (BLUR_CELLS, THAI, blur_box, build_ass, caption_events, caption_fonts,
                        day_card_frames, filter_path, frame_rate, freeze_frames, print_windows, resolve_grade,
@@ -44,7 +46,7 @@ AP.add_argument("--beats", default="", help="inclusive beat range, e.g. 2-4")
 AP.add_argument("--layers-only", action="store_true", help="write the text PNGs and stop")
 AP.add_argument("--dry-run", action="store_true", help="write the command + filter script only")
 AP.add_argument("--force", action="store_true", help="rebuild an existing output; unchanged parts of a split render are reused")
-AP.add_argument("--cpu", action="store_true", help="libx264 instead of NVENC")
+AP.add_argument("--cpu", action="store_true", help="use libx264 even when there is a GPU")
 AP.add_argument("--split", type=int, default=10, metavar="SHOTS",
                 help="max shots in one ffmpeg run; longer episodes render in beat-range parts "
                      "and are joined (0 = always one pass)")
@@ -490,13 +492,15 @@ def mixdown(P, labels):
     return f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:normalize=0[aout]"
 
 
-# NVDEC decodes to the same pixels as the CPU. A draft is also halved on the GPU, whose scaler differs
-# slightly from swscale; a final never scales there.
-DECODE = [] if A.cpu else ["-threads", "1", "-hwaccel", "cuda"] + (["-hwaccel_output_format", "cuda"] if A.draft else [])
+# A GPU decodes to the same pixels as the CPU. An NVIDIA card also halves a draft, with a scaler that
+# differs slightly from swscale; a final never scales there.
+ENGINE = "cpu" if A.cpu else video_engine()
+HALVED_ON_CARD = ENGINE == "nvidia" and A.draft and has_filter("scale_cuda")
+DECODE = ENGINES[ENGINE]["decode"] + (["-hwaccel_output_format", "cuda"] if HALVED_ON_CARD else [])
 
 
 def gpu_scale(width, height):
-    if A.cpu or not A.draft:
+    if not HALVED_ON_CARD:
         return ""
     return (f"scale_cuda={width}:{height}:force_original_aspect_ratio=decrease:format=yuv420p,"
             f"hwdownload,format=yuv420p,")
@@ -605,7 +609,7 @@ def graph(P, ldir, ow, oh, mode="both", ass_file=None):
         v = f"v{kind}"; n += 1
     if ass_file:
         fl.append(f"[{v}]ass=filename={filter_path(ass_file)}:"
-                  f"fontsdir={filter_path(caption_fonts(CFG, PROJ)["speech"].parent)}[vcap];")
+                  f"fontsdir={filter_path(caption_fonts(CFG, PROJ)['speech'].parent)}[vcap];")
         v = "vcap"
 
     return ins, "\n".join(fl).rstrip(";"), sound, [v, "aout" if mode == "both" else None]
@@ -615,6 +619,8 @@ def command(P, ldir, outfile, fscript, mode="both"):
     ow, oh = (CANVAS_W // 2, CANVAS_H // 2) if A.draft else (CANVAS_W, CANVAS_H)
     ass_file = None
     if P["events"] and mode != "audio":
+        if not has_filter("ass"):
+            sys.exit("this ffmpeg has no libass, so it cannot draw captions: see Requirements in README.md")
         ass_file = Path(str(fscript).replace(".filter.txt", ".ass"))
         document, warnings = build_ass(P["events"], DESIGN, (CANVAS_W, CANVAS_H), caption_fonts(CFG, PROJ), FPS)
         ass_file.write_text(document, encoding="utf-8")
@@ -622,22 +628,17 @@ def command(P, ldir, outfile, fscript, mode="both"):
             print(f"  ! {warning}")
     ins, picture, sound, (v, a) = graph(P, ldir, ow, oh, mode, ass_file)
     fscript.write_text(sound if mode == "audio" else picture, encoding="utf-8")
-    scripts = ["-filter_complex_script", str(fscript)]
+    scripts = [graph_option(), str(fscript)]
     if mode == "both":
         sound_script = Path(str(fscript).replace(".filter.txt", ".audio.filter.txt"))
         sound_script.write_text(sound, encoding="utf-8")
-        scripts += ["-filter_complex_script", str(sound_script)]
+        scripts += [graph_option(), str(sound_script)]
     aud = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
     if mode == "audio":
         return (["ffmpeg", "-hide_banner", "-y", "-nostdin"] + ins +
                 scripts + ["-map", "[aout]", "-vn",
                  "-t", f6(P["total"])] + aud + ["-progress", "pipe:1", "-nostats", str(outfile)])
-    if A.cpu:
-        enc = ["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p"]
-    else:
-        enc = ["-c:v", "h264_nvenc", "-preset", "p1" if A.draft else "p6", "-tune", "hq",
-               "-rc", "vbr", "-cq", "28" if A.draft else "19", "-b:v", "0",
-               "-maxrate", "80M", "-bufsize", "160M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+    enc = ENGINES[ENGINE]["draft" if A.draft else "final"] + ["-pix_fmt", "yuv420p"]
     maps = ["-map", f"[{v}]"] + (["-map", f"[{a}]"] + aud if a else ["-an"])
     return (["ffmpeg", "-hide_banner", "-y", "-nostdin"] + ins +
             scripts + maps +
@@ -734,7 +735,7 @@ def fingerprint(cmd):
     """Changes whenever the command, its scripts, its captions or any file it reads changes."""
     digest = hashlib.sha256("\n".join(cmd).encode())
     for at, word in enumerate(cmd):
-        if word == "-filter_complex_script":
+        if word == graph_option():
             script = Path(cmd[at + 1])
             digest.update(script.read_bytes())
             ass = Path(str(script).replace(".filter.txt", ".ass"))
@@ -878,5 +879,6 @@ def episode(ep):
           f"peak rss {peak:.0f}MB")
 
 
+print(f"video engine: {ENGINE}")
 for ep in [e for e in sorted(EP) if not A.episodes or e in set(A.episodes)]:
     episode(ep)

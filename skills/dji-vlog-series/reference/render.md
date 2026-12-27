@@ -17,13 +17,24 @@ Every path comes from `series.json`; the only arguments are the episode number a
   graph, captions and sources are unchanged, so after a small edit only the touched parts render. To
   render everything again, delete `<out>/parts/`.
 - **`--jobs N`** sets how many parts render at once: 3 for a draft and 2 for a final by default.
-  Use 1 when graphics or main memory is short.
-- **`--cpu`** swaps NVENC for `libx264` on a machine with no usable GPU. Final NVENC is
-  `-preset p6 -tune hq -cq 19`.
+  Use 1 when graphics or main memory is short; on a Mac the two are the same memory.
+- **`--cpu`** uses `libx264` even when there is a GPU, for when the hardware gives a bad picture or is
+  busy. A machine without a GPU does not need the flag.
 - **`--beats 2-3`** renders one beat range to its own file, for looking at a fix without the
   episode around it. Not how a final is produced.
 - **`--dry-run`** writes `eNN.cmd.txt` and `eNN.filter.txt` and stops — the graph to read when you
   are asking what the renderer will actually do.
+
+## Video hardware
+
+Every script that encodes asks `scripts/hardware.py` which engine works on this machine, so the same
+commands and the same `series.json` run anywhere. It encodes one frame to find out, because ffmpeg lists
+encoders the machine has no hardware for. The first line of a run names the engine. The quality settings of
+each engine are in that file, chosen to look alike; their numbers are different scales and cannot be
+compared.
+
+Finish a film on the machine that started its final. The encoder is part of what decides whether a part is
+reused, so another machine renders every part again.
 
 ## The split
 
@@ -49,7 +60,9 @@ Measured on a 15-minute film with captions and the template's looks, RTX 3060 an
 | 4K final again after a change in one beat | 110 s, the other parts reused |
 | 1080p draft, three parts at once | 455 s; 226 s with a grade of curves alone |
 
-NVDEC decodes and NVENC encodes; the grade runs on the CPU and is the limit. On 100 frames of one 4K clip it took
+The card decodes and encodes; the grade runs on the CPU and is the limit, so a fast CPU helps more than a
+fast card. An Apple M4 took half as long as that PC on a 120-frame graded 4K clip, but a laptop without a
+fan can slow down over a long render. On 100 frames of one 4K clip it took
 8.1 s, of which 2.8 s was only the way to RGB and back, and a baked `lut3d` of the same look took 7.4 s, so
 a LUT is not worth the trouble. A plainer grade is what buys time. Give the user a time from the
 progress lines of the running job, not from this table.
@@ -86,8 +99,8 @@ python scripts/build_episodes.py --config <dir>/series.json --draft
 ```
 
 It must print PASS. Add `--film` to the first command for a fixture that uses every film-style
-feature. `filmstyle.py`, `check_draft.py` and `cover_noises.py` each take `--selftest`, which renders nothing. Run them after changing the graph, or on a new machine before trusting a first
-real render.
+feature. `filmstyle.py`, `check_draft.py` and `cover_noises.py` each take `--selftest`, which renders nothing.
+Run them after changing the graph, or on a new machine before trusting a first real render.
 
 ## Process hygiene
 
@@ -95,8 +108,8 @@ real render.
   machine may hold other ffmpeg work. List the render's own processes by command line, then kill the Python driver
   and its ffmpeg child:
   `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'build_episodes|ffmpeg' } | Select ProcessId, ParentProcessId, Name, CommandLine`
-  then `Stop-Process -Id <pid>`. A part that dies half-written is re-rendered by the next run only
-  under `--force`; delete it first otherwise.
+  then `Stop-Process -Id <pid>`; on macOS and Linux, `pgrep -fl 'build_episodes|ffmpeg'` then
+  `kill <pid>`. A part that dies half-written has no matching `.key` file, so the next run renders it again.
 - **Keep other heavy ffmpeg off the machine while a final renders.** It costs speed, not
   correctness — a QC sweep alongside a render finishes both, slower.
 

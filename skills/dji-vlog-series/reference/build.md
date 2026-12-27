@@ -20,7 +20,8 @@ already cover their range.
   teaser all agree.
 - **GOP 2 s** (`--gop`) is a size/seek compromise only; nothing downstream depends on keyframe
   density.
-- NVENC first, `libx264 -crf 20` as the automatic fallback: a handful of clips reject the GPU path.
+- The machine's video hardware first, libx264 as the automatic fallback for each clip: a handful of clips
+  reject the GPU path.
 
 `_ranges.json` records each proxy's `offset`. The renderer seeks `source_time − offset`, so set
 `proxies` in `series.json` to this directory and leave the paths alone.

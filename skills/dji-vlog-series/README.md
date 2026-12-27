@@ -24,10 +24,11 @@ templates/     BRIEF.md, HANDOFF.md, cut-list worker brief, series.json config
 
 ## Requirements
 
-- **ffmpeg / ffprobe** on `PATH` (an NVIDIA GPU with NVENC is used when present; `--cpu` renders
-  with libx264 instead)
+- **ffmpeg / ffprobe** on `PATH`, built with libass if the film has captions. Homebrew's plain `ffmpeg`
+  has no libass: install `ffmpeg-full` and put its `bin` first on `PATH`. No GPU is needed; the scripts
+  use an NVIDIA card or Apple's video engine when there is one (`reference/render.md`, "Video hardware")
 - **Python 3.10+** with `Pillow` (text layers, prints and thumbnails), `numpy` (draft check, covering
-  noises), `faster-whisper` (transcription, CUDA GPU recommended) and `librosa` (teaser tempo measurement)
+  noises), `faster-whisper` (transcription; much quicker on an NVIDIA card, and it cannot use a Mac's GPU) and `librosa` (teaser tempo measurement)
 - A POSIX shell for the `.sh` scripts (Git Bash works on Windows)
 
 That is the whole toolchain. One optional extra: with
@@ -39,6 +40,7 @@ at its `filmcraft-cli`, you can drag cuts on a timeline (`reference/timeline-rev
 Prove the render toolchain on any machine in a minute or two, with no footage:
 
 ```sh
+python scripts/hardware.py        # what this machine will render with, and whether it can draw captions
 python scripts/fetch_fonts.py --out /tmp/fixture/fonts
 python scripts/make_fixture.py --out /tmp/fixture --fonts /tmp/fixture/fonts
 python scripts/build_episodes.py --config /tmp/fixture/series.json --draft   # must print PASS
@@ -82,8 +84,8 @@ assume Claude Code:
 
 ## Platform notes
 
-The workflow was built on Windows. The one Windows-specific command in the docs is
-`Get-CimInstance` for finding a live render's PID; use `ps` / `pkill` elsewhere.
+The workflow was built on Windows, and the renderer's self-test also passes on an Apple silicon Mac. The
+memory figure in the progress lines is measured on Windows only and reads 0 elsewhere.
 
 ## License
 

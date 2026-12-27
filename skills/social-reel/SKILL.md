@@ -62,8 +62,7 @@ own brief holds the real ones.
    → `reference/cut-and-crop.md`
 
 4. **Draft render — gate.** `python scripts/build_reel.py --config reel.json --draft`
-   (add `--cpu` on a machine with no usable GPU). Present the draft file, the cut table and the
-   plan sheet; ask the user's calls on any flagged shot.
+   Present the draft file, the cut table and the plan sheet; ask the user's calls on any flagged shot.
    *Done when* the user says lock. After lock, timing and shots change only on the user's word.
 
 5. **Final render.** `python scripts/build_reel.py --config reel.json`. Then
