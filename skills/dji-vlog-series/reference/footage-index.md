@@ -90,7 +90,7 @@ times: a transcript holds none of them. If you cannot, the user is the only one 
 
 `python scripts/transcribe_all.py --source <source> --out <review>/transcripts`
 
-faster-whisper `large-v3` on CUDA, `vad_filter`, `word_timestamps`, `beam_size 5`,
+faster-whisper `large-v3`, on an NVIDIA card when there is one and on the CPU otherwise, `vad_filter`, `word_timestamps`, `beam_size 5`,
 `condition_on_previous_text=False` (a travel vlog has no continuous narrative; conditioning
 carries hallucinated text between unrelated clips). Audio is extracted to a temp mono 16 kHz WAV
 per clip and thrown away.

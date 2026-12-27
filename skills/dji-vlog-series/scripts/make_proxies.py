@@ -16,10 +16,13 @@ and rotation, and to make the HEVC originals cheap to seek.
   --no-autorotate      -> clip numbers whose rotation tag is wrong for landscape content.
   scale+pad+setsar     -> the proxy is already the render geometry.
 """
-import argparse, json, os, subprocess, time
+import argparse, json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hardware import ENGINES, video_engine
 
 AP = argparse.ArgumentParser()
 AP.add_argument("--cut-lists", required=True, help="dir of eNN.json cut lists")
@@ -44,6 +47,7 @@ W, H = ({"4k": (3840, 2160), "1080p": (1920, 1080)}.get(A.size) or (A.width, A.h
 MAXRATE, BUF = ("60M", "120M") if W >= 3000 else ("16M", "32M")
 SRC, OUT = Path(A.source), Path(A.out)
 OUT.mkdir(parents=True, exist_ok=True)
+ENGINE = video_engine(A.ffmpeg)
 NOROT = {s.strip() for s in A.no_autorotate.split(",") if s.strip()}
 
 fi = {e["file"]: e for e in json.load(open(A.frame_index, encoding="utf-8"))}
@@ -82,13 +86,13 @@ def cut(job):
               "-map", "0:v:0", "-map", "0:a:0", "-vf", vf, "-r", A.fps]
     tail = ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
             "-movflags", "+faststart", str(dst)]
-    gpu = ["-c:v", "h264_nvenc", "-preset", "p5", "-g", str(A.gop),
-           "-rc", "vbr", "-cq", "21", "-b:v", "0", "-maxrate", MAXRATE, "-bufsize", BUF]
-    cpu = ["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-g", str(A.gop)]
+    keyframes = ["-g", str(A.gop)]
+    cap = ["-maxrate", MAXRATE, "-bufsize", BUF] if ENGINE == "nvidia" else []
     ffmpeg = [A.ffmpeg, "-hide_banner", "-loglevel", "error", "-y"] + rotate
     error = ""
-    for decode, encode in ((["-threads", "1", "-hwaccel", "cuda"], gpu), ([], cpu)):   # a few clips reject the GPU
-        done = subprocess.run(ffmpeg + decode + common + encode + tail, capture_output=True, text=True)
+    for engine in dict.fromkeys([ENGINE, "cpu"]):                 # a few clips reject the GPU
+        encode = ENGINES[engine]["proxy"] + keyframes + (cap if engine == ENGINE else [])
+        done = subprocess.run(ffmpeg + ENGINES[engine]["decode"] + common + encode + tail, capture_output=True, text=True)
         if done.returncode == 0:
             return job, ""
         error = done.stderr[-400:]

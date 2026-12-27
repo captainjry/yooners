@@ -4,7 +4,7 @@
   python build_reel.py --config reel.json --draft          # half-canvas fast proof
   python build_reel.py --config reel.json --dry-run        # write .cmd.txt/.filter.txt and stop
   python build_reel.py --config reel.json --force          # re-render an existing output
-  python build_reel.py --config reel.json --cpu            # libx264 instead of NVENC
+  python build_reel.py --config reel.json --cpu            # libx264 even when there is a GPU
 
 reel.json fields: proxies|source (clip dir), output, canvas [w,h], fps, cuts (path to cuts.json),
 lockup {lines, position, top_px, color, shadow}, audio {mode: bed|silent, bed, gain, fade_out},
@@ -30,7 +30,7 @@ AP.add_argument("--config", required=True, help="reel.json")
 AP.add_argument("--draft", action="store_true", help="half canvas, fast preset")
 AP.add_argument("--dry-run", action="store_true", help="write the command + filter script only")
 AP.add_argument("--force", action="store_true", help="re-render even if the output exists")
-AP.add_argument("--cpu", action="store_true", help="libx264 instead of NVENC")
+AP.add_argument("--cpu", action="store_true", help="use libx264 even when there is a GPU")
 A = AP.parse_args()
 
 # sibling skill, installed beside this one - render_lockup and the Design/font machinery live there
@@ -39,6 +39,7 @@ if not (_SIBLING / "textlayers.py").exists():
     sys.exit(f"dji-vlog-series/scripts/textlayers.py not found at {_SIBLING} - "
               "install the dji-vlog-series skill beside social-reel")
 sys.path.insert(0, str(_SIBLING))
+from hardware import ENGINES, graph_option, video_engine                   # noqa: E402
 from textlayers import Design, render_lockup                               # noqa: E402
 
 CFG = json.load(open(A.config, encoding="utf-8"))
@@ -154,16 +155,13 @@ def command(P, lockup_path, fscript):
     ow, oh = (CANVAS_W // 2, CANVAS_H // 2) if A.draft else (CANVAS_W, CANVAS_H)
     ins, ftext, (v, a) = graph(P, lockup_path, ow, oh)
     fscript.write_text(ftext, encoding="utf-8")
-    if A.cpu:
-        enc = ["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p"]
-    else:
-        enc = ["-c:v", "h264_nvenc", "-preset", "p1" if A.draft else "p6", "-tune", "hq",
-              "-rc", "vbr", "-cq", "28" if A.draft else "19", "-b:v", "0",
-              "-maxrate", "80M", "-bufsize", "160M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+    engine = "cpu" if A.cpu else video_engine()
+    print(f"video engine: {engine}")
+    enc = ENGINES[engine]["draft" if A.draft else "final"] + ["-pix_fmt", "yuv420p"]
     maps = ["-map", f"[{v}]"] + (["-map", f"[{a}]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
                                  if a else ["-an"])
     return (["ffmpeg", "-hide_banner", "-y", "-nostdin"] + ins +
-            ["-filter_complex_script", str(fscript)] + maps +
+            [graph_option(), str(fscript)] + maps +
             ["-fps_mode", "cfr", "-r", str(FPS), "-frames:v", str(P["total_frames"]),
              "-t", f6(P["total"])] + enc +
             ["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(OUTFILE)])

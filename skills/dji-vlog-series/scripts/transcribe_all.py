@@ -5,7 +5,7 @@ Resumable: a clip whose JSON already exists is skipped.
 
   python transcribe_all.py --source <source> --out <review>/transcripts
   python transcribe_all.py --source <source> --out <review>/transcripts \
-      --frame-index <review>/frame-index.json --model large-v3 --device cuda --first DJI_<last day>
+      --frame-index <review>/frame-index.json --model large-v3 --first DJI_<last day>
 
 Requires: pip install faster-whisper ; an ffmpeg on PATH (or --ffmpeg).
 Output: <out>/<stem>.json per clip and <out>/_index.json (file -> summary), rewritten each clip.
@@ -20,8 +20,8 @@ AP.add_argument("--frame-index", default="", help="frame-index.json; else every 
 AP.add_argument("--ext", default=".MP4")
 AP.add_argument("--prefix", default="")
 AP.add_argument("--model", default="large-v3")
-AP.add_argument("--device", default="cuda")
-AP.add_argument("--compute-type", default="float16")
+AP.add_argument("--device", default="", choices=["", "cuda", "cpu"], help="empty = an NVIDIA card when there is one, else the CPU")
+AP.add_argument("--compute-type", default="", help="empty = float16 on a card, int8 on the CPU")
 AP.add_argument("--language", default="", help="force a language; empty = detect per clip")
 AP.add_argument("--task", default="transcribe", choices=["transcribe", "translate"],
                  help="faster-whisper task; 'translate' always outputs English")
@@ -41,8 +41,12 @@ files = [f for f in files if f.startswith(A.prefix)]
 if A.first:
     files.sort(key=lambda f: (not f.startswith(A.first), f))
 
+import ctranslate2
 from faster_whisper import WhisperModel
-model = WhisperModel(A.model, device=A.device, compute_type=A.compute_type)
+DEVICE = A.device or ("cuda" if ctranslate2.get_cuda_device_count() else "cpu")
+COMPUTE_TYPE = A.compute_type or ("float16" if DEVICE == "cuda" else "int8")
+print(f"transcribing on: {DEVICE}, {COMPUTE_TYPE}", flush=True)
+model = WhisperModel(A.model, device=DEVICE, compute_type=COMPUTE_TYPE)
 
 index = {}
 t0 = time.time()

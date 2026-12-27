@@ -77,7 +77,7 @@ Rules that held on every build:
 ## Render
 
 `scripts/build_reel.py --config reel.json --draft` is the gate render (half canvas, fast preset);
-`scripts/build_reel.py --config reel.json` is the final (full canvas, NVENC unless `--cpu`). Both
+`scripts/build_reel.py --config reel.json` is the final (full canvas). Both
 read the same `reel.json` and `cuts.json` — nothing to keep in sync by hand. `--dry-run` writes
 `.cmd.txt`/`.filter.txt` to read the graph without paying for a render. → `SKILL.md` step 4,
 `scripts/build_reel.py`'s own docstring.
